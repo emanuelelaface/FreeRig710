@@ -34,6 +34,8 @@ An automatically decoded callsign cannot steal an already-active QSO. An explici
 
 When a Chromium-based browser restores FT8 after leaving the tab in the background, the page first reconciles the ESP32 TX state, reconnects stale audio and probes the codec Web Worker. A Band Activity click waits for that recovery to finish; an unresponsive Worker or a stale decode operation is recreated automatically, without requiring a forced page reload.
 
+If TX or Tune is still running on a healthy connection, recovery preserves it and defers radio verification until RX. A VFO mismatch must be confirmed by fresh CAT queries before recovery reapplies the band configuration. New TX starts wait for recovery, and connection/configuration failures display their original error detail. This recovery works with the existing firmware.
+
 Band Activity selection tracks a press on the stable table body through pointer release. Consequently a physical trackpad click remains valid even if an incoming decode or QSO update redraws the row while the button is held; pointer movement beyond the click tolerance is treated as scrolling and does not select a station.
 
 ## Location

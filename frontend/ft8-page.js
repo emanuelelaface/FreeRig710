@@ -81,7 +81,11 @@
       });
       let payload = null;
       try { payload = await response.json(); } catch (_) {}
-      if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
+      if (!response.ok) {
+        const error = new Error(payload?.detail || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
       return payload;
     } catch (error) {
       if (timedOut) {
@@ -620,7 +624,7 @@
       }
     },
 
-    async configureRadioForFt8(recovery = false) {
+    async configureRadioForFt8(recovery = false, propagateError = false) {
       if (!this.activeBand || !Number.isFinite(this.dialHz)) return false;
       const generation = ++this.radioConfigGeneration;
       const target = {
@@ -630,7 +634,7 @@
         txVfoBHz: Math.round(Number(this.txVfoBDialHz())),
       };
       const previous = this.radioConfigPromise || Promise.resolve(false);
-      const task = previous.catch(() => false).then(() => this.runRadioConfiguration(target, recovery));
+      const task = previous.catch(() => false).then(() => this.runRadioConfiguration(target, recovery, propagateError));
       this.radioConfigPromise = task;
       try { return await task; }
       finally {
@@ -640,7 +644,8 @@
 
     radioConfigurationStillCurrent(target) {
       return Boolean(target && target.generation === this.radioConfigGeneration &&
-        target.band === this.activeBand && Number(target.dialHz) === Number(this.dialHz));
+        target.band === this.activeBand && Number(target.dialHz) === Number(this.dialHz) &&
+        Number(target.txVfoBHz) === Number(this.txVfoBDialHz()));
     },
 
     radioConfigurationMatches(state, target) {
@@ -674,23 +679,39 @@
     },
 
     async verifyFt8RadioConfiguration(target) {
-      // Setter responses contain the normal CAT cache, which is polled at 1 Hz
-      // and can still describe the old band. Wait for an observed match, then
-      // retry the critical A/B setup once if the radio did not follow it.
+      // Verify actual CAT replies, not the 1 Hz cache returned by the setters.
       for (let pass = 0; pass < 2; pass += 1) {
-        for (let attempt = 0; attempt < 7; attempt += 1) {
-          if (!this.radioConfigurationStillCurrent(target)) return false;
-          const state = await api("/api/v1/state");
-          this.state = state;
-          if (this.radioConfigurationMatches(state, target)) return true;
-          if (attempt < 6) await new Promise((resolve) => setTimeout(resolve, 180));
-        }
+        if (!this.radioConfigurationStillCurrent(target)) return false;
+        if (await this.queryFt8RadioConfiguration(target)) return true;
         if (pass === 0 && !await this.applyFt8VfoConfiguration(target)) return false;
       }
       return false;
     },
 
-    async runRadioConfiguration(target, recovery = false) {
+    async queryFt8RadioConfiguration(target) {
+      // The diagnostic /radio/state endpoint lacks CORS on existing firmware.
+      // Use the supported CAT API so localhost clients can also read fresh
+      // values without a firmware update. These are queries only, never setters.
+      const checks = [
+        ["VS;", /^VS([01]);$/, "0"],
+        ["ST;", /^ST([01]);$/, "1"],
+        ["FA;", /^FA(\d{9});$/, Number(target.dialHz)],
+        ["FB;", /^FB(\d{9});$/, Number(target.txVfoBHz)],
+        ["MD0;", /^MD0([0-9A-F]);$/, "C"],
+        ["MD1;", /^MD1([0-9A-F]);$/, "C"],
+      ];
+      let matches = true;
+      for (const [command, pattern, expected] of checks) {
+        if (!this.radioConfigurationStillCurrent(target)) return false;
+        const result = await post("/api/v1/cat", { command, expect_reply: true });
+        const reply = pattern.exec(String(result?.response || "").trim());
+        if (!reply) throw new Error(`Invalid CAT reply to ${command}: ${result?.response || "empty reply"}`);
+        matches = matches && (typeof expected === "number" ? Math.abs(Number(reply[1]) - expected) <= 5 : reply[1] === expected);
+      }
+      return matches;
+    },
+
+    async runRadioConfiguration(target, recovery = false, propagateError = false) {
       if (!this.radioConfigurationStillCurrent(target)) return false;
       this.configuring = true;
       this.radioRearmPending = false;
@@ -724,6 +745,7 @@
         return true;
       } catch (error) {
         if (this.radioConfigurationStillCurrent(target)) {
+          if (propagateError) throw error;
           status.textContent = `FT8 setup failed: ${error.message || error}`;
           toast(error.message || String(error), true);
         }
@@ -1149,6 +1171,65 @@
       return false;
     },
 
+    radioRecoveryBlocksTx() {
+      return Boolean(this.configuring || this.resumeRecoveryPromise || this.resumeRetryTimer);
+    },
+
+    scheduleResumeRetry() {
+      this.suspensionRecoveryRequired = true;
+      clearTimeout(this.resumeRetryTimer);
+      this.resumeRetryTimer = null;
+      if (!document.hidden) {
+        this.resumeRetryTimer = setTimeout(() => {
+          this.resumeRetryTimer = null;
+          void this.recoverFromSuspension("retrying FT8 recovery after browser suspension");
+        }, 1800);
+      }
+    },
+
+    async reconcileRadioAfterResume() {
+      // Finish any band/cursor write before deciding whether the radio drifted.
+      // A superseded configuration is normal and will be checked on the retry.
+      if (this.radioConfigPromise) await this.radioConfigPromise.catch(() => false);
+      if (this.txVfoApplyPromise) await this.txVfoApplyPromise.catch(() => false);
+      if (!this.activeBand) return true;
+      const target = {
+        generation: this.radioConfigGeneration,
+        band: String(this.activeBand),
+        dialHz: Math.round(Number(this.dialHz)),
+        txVfoBHz: Math.round(Number(this.txVfoBDialHz())),
+      };
+      const current = () => this.radioConfigurationStillCurrent(target);
+      const busy = (f) => this.autoTxSchedulerBusy || this.autoTxPreparing || this.tuneRunning ||
+        this.txStreaming || f.tx.running || f.tune.running ||
+        f.tx.cat_quiet_active || f.tune.cat_quiet_active;
+      const diagnostics = async () => {
+        const f = await this.refreshTxDiagnostics();
+        if (typeof f?.tx?.running !== "boolean" || typeof f?.tune?.running !== "boolean") {
+          throw new Error("ESP32 FT8 TX/Tune status is unavailable");
+        }
+        return f;
+      };
+      if (!current()) return false;
+      // CAT polling is deliberately frozen throughout TX. Preserve that TX
+      // and retry in RX instead of comparing its old cache or sending setters.
+      if (busy(await diagnostics())) return false;
+      const state = await api("/api/v1/state");
+      this.state = state;
+      if (state?.radio_power !== "ON") return true;
+      if (state.ptt_active || state.tx_state === "TX") return false;
+      if (!current()) return false;
+      if (this.radioConfigurationMatches(state, target)) return true;
+
+      // A cursor write or the last TX may leave /state behind the actual radio.
+      // Resolve that mismatch with read-only CAT queries before any repair.
+      if (await this.queryFt8RadioConfiguration(target)) return current();
+      // Recheck after the awaited reads; a Tune/arm may have started while
+      // they were in flight. The backend lock remains the final authority.
+      if (busy(await diagnostics()) || !current()) return false;
+      return this.configureRadioForFt8(true, true);
+    },
+
     async recoverFromSuspension(reason = "FT8 page resumed", forceAudioReconnect = false) {
       if (this.resumeRecoveryPromise) return this.resumeRecoveryPromise;
       this.renderAutoTxState("recovering browser-suspended FT8 state");
@@ -1189,16 +1270,10 @@
           }
         }
 
-        if (this.activeBand && this.state?.radio_power === "ON") {
-          const target = {
-            generation: this.radioConfigGeneration,
-            band: String(this.activeBand),
-            dialHz: Math.round(Number(this.dialHz)),
-            txVfoBHz: Math.round(Number(this.txVfoBDialHz())),
-          };
-          if (!this.radioConfigurationMatches(this.state, target) && !await this.configureRadioForFt8(true)) {
-            throw new Error("radio VFOs could not be restored for the selected FT8 band");
-          }
+        if (!await this.reconcileRadioAfterResume()) {
+          this.renderAutoTxState("radio verification pending · waiting for RX/current configuration");
+          this.scheduleResumeRetry();
+          return false;
         }
         this.suspensionRecoveryRequired = false;
         clearTimeout(this.resumeRetryTimer);
@@ -1206,15 +1281,12 @@
         this.renderAutoTxState("page state recovered");
         return true;
       })().catch((error) => {
-        this.suspensionRecoveryRequired = true;
-        toast(`FT8 resume recovery failed: ${error.message || error}`, true);
-        clearTimeout(this.resumeRetryTimer);
-        if (!document.hidden) {
-          this.resumeRetryTimer = setTimeout(() => {
-            this.resumeRetryTimer = null;
-            void this.recoverFromSuspension("retrying FT8 recovery after browser suspension");
-          }, 1800);
+        // Another client can start TX after our last read. A backend RF lock
+        // means defer, while genuine CAT/network failures retain their detail.
+        if (error.status !== 409 || !/FT8.*(?:TX|Tune)/i.test(error.message)) {
+          toast(`FT8 resume recovery failed: ${error.message || error}`, true);
         }
+        this.scheduleResumeRetry();
         return false;
       }).finally(() => { this.resumeRecoveryPromise = null; });
       return this.resumeRecoveryPromise;
@@ -1706,6 +1778,7 @@
     },
 
     async runAlcTune() {
+      if (this.radioRecoveryBlocksTx()) { toast("Wait for FT8 radio recovery before TX Tune", true); return; }
       if (this.tuneRunning || this.txStreaming) return;
       if (this.autoTxEnabled || this.autoTxArming || this.autoTxSessionActive) { toast("Halt automatic FT8 TX before ALC Tune", true); return; }
       if (this.powerControlBusy) { toast("Wait for the RF power command to settle before TX Tune", true); return; }
@@ -1736,6 +1809,7 @@
         await this.setTxSource("FT8");
         this.tuneToneLevelDbfs = -32;
 
+        if (this.radioRecoveryBlocksTx()) throw this.cancellationError("FT8 radio recovery started before TX Tune");
         // FT8.5.1: never send PCM while the bounded Tune session is only
         // STARTING/KEYING.  Wait for the ESP32 to acknowledge real PTT first.
         await api("/api/v1/ft8/tune/start", { method: "POST" });
@@ -1856,6 +1930,8 @@
     },
 
     async enableAutoTx() {
+      if (this.resumeRecoveryPromise) await this.resumeRecoveryPromise;
+      if (this.radioRecoveryBlocksTx()) { toast("Wait for FT8 radio recovery before enabling TX", true); return; }
       if (this.autoTxEnabled || this.autoTxPreparing || this.autoTxArming || this.autoTxSessionActive) return;
       if (this.tuneRunning || this.txStreaming) { toast("Stop TX Tune/audio test before enabling FT8 TX", true); return; }
       if (!this.activeBand || !Number.isFinite(this.dialHz)) { toast("Select an FT8 band first", true); return; }
@@ -2060,6 +2136,7 @@
     },
 
     async autoTxSchedulerTick() {
+      if (this.radioRecoveryBlocksTx()) return;
       if (!this.autoTxEnabled || this.autoTxPreparing || this.autoTxSessionActive || this.tuneRunning || this.txStreaming) return;
       // A stale abort latch can survive an audio teardown while the operator
       // has already re-enabled automatic TX.  Once no TX is active/arming,
@@ -2204,6 +2281,7 @@
     },
 
     async runAutoTxSlot(slotIndex, message, waveformId, revision = this.txPlanRevision) {
+      if (this.radioRecoveryBlocksTx()) return;
       if (!this.autoTxEnabled || this.autoTxArming || this.autoTxSessionActive) return;
       this.autoTxArming = true;
       this.autoTxArmingSinceMs = Date.now();
@@ -2244,6 +2322,9 @@
           this.autoTxArming = false;
           return;
         }
+        // Recovery can begin during encoding/upload/state reads. Leave the
+        // prepared QSO armed in the UI, but do not start RF until it completes.
+        if (this.radioRecoveryBlocksTx()) return;
         await post("/api/v1/ft8/tx/arm", {
           slot_index: slotIndex,
           slot_parity: this.txSlotParity & 1,

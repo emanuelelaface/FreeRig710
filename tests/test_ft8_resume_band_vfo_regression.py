@@ -21,7 +21,7 @@ assert 'id("ft8-tx-rf").textContent = formatHz(this.txRfHz());' not in tx_plan
 # and READY is shown only after observed A/B/mode/split verification.
 assert "radioConfigPromise: null" in page
 assert "radioConfigGeneration: 0" in page
-configure = page[page.index("    async configureRadioForFt8(recovery = false) {"):page.index("    syncWaterfallAxis() {")]
+configure = page[page.index("    async configureRadioForFt8("):page.index("    syncWaterfallAxis() {")]
 for token in (
     "const previous = this.radioConfigPromise || Promise.resolve(false);",
     "radioConfigurationStillCurrent(target)",
@@ -44,7 +44,8 @@ for token in (
     "await this.refreshTxDiagnostics();",
     "await this.waitForFreshAudio()",
     'this.renderAutoTxState("recovering browser-suspended FT8 state");',
-    "radio VFOs could not be restored for the selected FT8 band",
+    "await this.reconcileRadioAfterResume()",
+    "await this.queryFt8RadioConfiguration(target)",
     "suspensionRecoveryRequired",
     "if (this.resumeRecoveryPromise) await this.resumeRecoveryPromise;",
     "autoTxEnableGeneration",
@@ -65,7 +66,7 @@ for token in (
     assert token in engine
 assert 'if (message.type === "ping")' in worker
 assert 'type: "pong"' in worker
-assert "v=1.0-resume5" in html
+assert "ft8-page.js?v=1.0-resume6" in html
 
 # A simple background-tab throttle is checked before any destructive recovery.
 # If audio is still flowing, preserve the waterfall, Monitor preference and
