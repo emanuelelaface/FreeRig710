@@ -28,10 +28,22 @@ FreeRig710 moves the old Raspberry Pi responsibilities into the ESP32-P4 firmwar
 - `ft8-geo.js` — compact offline Maidenhead geography index.
 - `js8.html`, `js8-page.js`, `js8-page.css` — native browser JS8 operating console.
 - `vendor/js8/` — vendored JS8 WASM codec assets from wfweb/JS8Call-improved.
+- `jtty.html`, `jtty-page.js`, `jtty-page.css` — JTTY operating console.
+- `jtty-codec.js`, `jtty-rx.js`, `jtty-worker.js` — JTTY codec/modulator and streaming receiver, run in a Worker (GPL-3.0-or-later, based on WSJT-X code).
 - `winlink.html` — browser Winlink/ARDOP console adapted from DL2MAN's ARDOP Winlink work.
 - `settings.js` — shared station/backend settings used by Radio, FT8, JS8 and Winlink.
 - `audio-worklet.js` — shared browser audio processing.
 - `cw.js`, `sstv.js` — auxiliary browser modes.
+
+## Radio audio ownership
+
+The ESP32 serves one `/api/v1/audio/ws` session at a time; a new connection takes the audio over from the previous one. Pages in the same browser announce a take-over on the `freerig710-audio-owner-v1` BroadcastChannel, and the page that holds the audio closes its socket when it sees the claim.
+
+In the firmware a session is identified by its socket number and a generation counter (`s_audio_ws_generation` in `web_api/control_api.c`). The socket number alone is not enough: lwIP hands the number of a connection that just closed to the next one, so the sender task of the old session could mistake the new session for its own. Only the sender that holds `s_audio_ws_reader_mutex` reads the RX PCM stream, because a FreeRTOS stream buffer allows a single blocked reader.
+
+The RTTY, JS8 and JTTY consoles wait after their claim until `/api/v1/ft8/status` reports `audio_ws_connected: false` (1.5 s at most), plus 250 ms, before they connect. The FT8 console waits a fixed 120 ms; the main page and Winlink connect as soon as their audio is set up.
+
+`tests/test_audio_ws_handover.py` replays hand-overs against the firmware functions in a host simulation; `tests/test_console_audio_handover.js` covers the console pages.
 
 ## Important API paths
 

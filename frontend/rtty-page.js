@@ -17,6 +17,10 @@
   const MAX_STAGED_BYTES = 12 * 1024 * 1024;
   const AUDIO_OWNER_CHANNEL = "freerig710-audio-owner-v1";
   const OWNER_ID = `rtty-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const LOG_STATUS_REFRESH_MIN_MS = 2000;
+  const AUDIO_RELEASE_TIMEOUT_MS = 1500;
+  const AUDIO_RELEASE_POLL_MS = 100;
+  const AUDIO_RELEASE_GUARD_MS = 250;
   const RX_WF_RATE = 12000;
   const WATERFALL_FFT_SIZE = 1024;
   const RECENT_AUDIO_SECONDS = 8;
@@ -184,6 +188,25 @@
     return window.FreeRig710Settings?.get?.() || { call: "", grid: "", backend: "" };
   }
 
+  // FreeRig710Settings.set() always announces "freerig710-settings-changed",
+  // and this page reloads the log status on that announcement. Writing values
+  // that are already stored therefore requested /api/v1/log/status again and
+  // again without a pause. Write only what differs, and never the same thing
+  // twice in a row (that also holds when the browser cannot store settings).
+  let lastStoredIdentity = "";
+  function storeStationIdentity(call, grid) {
+    const settings = window.FreeRig710Settings;
+    if (!settings?.set) return;
+    const stored = settings.get?.() || {};
+    const update = {};
+    if (call && (settings.normalizeCall?.(call) ?? call) !== stored.call) update.call = call;
+    if (grid && (settings.normalizeGrid?.(grid) ?? grid) !== stored.grid) update.grid = grid;
+    const signature = JSON.stringify(update);
+    if (!Object.keys(update).length || signature === lastStoredIdentity) return;
+    lastStoredIdentity = signature;
+    settings.set(update);
+  }
+
   function updatePill(el, text, status) {
     if (!el) return;
     el.textContent = text;
@@ -275,16 +298,13 @@
   }
 
   async function loadLogStatus() {
+    state.logStatusRequestedAt = Date.now();
     try {
       const response = await api("/api/v1/log/status");
       state.qrzState = response?.qrz || response?.log || response || state.qrzState;
       const call = sanitizeCall(state.qrzState?.station_callsign || state.qrzState?.callsign || "");
       const grid = sanitizeGrid(state.qrzState?.station_grid || state.qrzState?.grid || state.qrzState?.grid_square || "");
-      const update = {};
-      if (call) update.call = call;
-      if (grid) update.grid = grid;
-      if (Object.keys(update).length && window.FreeRig710Settings?.set) window.FreeRig710Settings.set(update);
-      else if (window.FreeRig710Settings?.seed) window.FreeRig710Settings.seed({ call, grid });
+      storeStationIdentity(call, grid);
       if (isLogConfigured(state.qrzState)) {
         setLogStatus("READY", "is-ok");
         if (elements["rtty-log-result"] && /checking/i.test(elements["rtty-log-result"].textContent || "")) {
@@ -913,6 +933,7 @@
 
   const elements = {};
   const state = {
+    logStatusRequestedAt: 0,
     activeBand: "",
     modemRadioMode: DEFAULT_RADIO_MODE,
     dialHz: NaN,
@@ -1300,11 +1321,40 @@
     state.audioChannel?.postMessage({ type: "claim", owner: OWNER_ID, tool: "RTTY" });
   }
 
+  // Hand-over of the radio audio from another tab.
+  //
+  // The ESP32 serves one audio WebSocket. The tab that holds it closes its
+  // socket when it receives our claim. Firmware without the hand-over fix
+  // reboots when the next audio socket arrives within about 100 ms of that
+  // close, so do not connect right away: wait until the ESP32 reports the audio
+  // socket free - or AUDIO_RELEASE_TIMEOUT_MS at most, when another browser
+  // holds it and has to be taken over - and then AUDIO_RELEASE_GUARD_MS more.
+  async function waitForAudioRelease() {
+    const deadline = Date.now() + AUDIO_RELEASE_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), AUDIO_RELEASE_TIMEOUT_MS);
+      let busy = false;
+      try {
+        const status = await api("/api/v1/ft8/status", { signal: controller.signal });
+        busy = status?.ft8?.audio_ws_connected === true;
+      } catch {
+        busy = false; // cannot tell: the guard time below has to do
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!busy) break;
+      await sleep(AUDIO_RELEASE_POLL_MS);
+    }
+    await sleep(AUDIO_RELEASE_GUARD_MS);
+  }
+
   async function ensureAudio() {
     if (state.socket && state.socket.readyState === WebSocket.OPEN && state.audioReadyMessage) return;
     if (state.audioStarting) {
       const started = Date.now();
-      while (state.audioStarting && Date.now() - started < 8500) await sleep(25);
+      const limit = 8500 + AUDIO_RELEASE_TIMEOUT_MS + AUDIO_RELEASE_GUARD_MS;
+      while (state.audioStarting && Date.now() - started < limit) await sleep(25);
       if (state.socket && state.socket.readyState === WebSocket.OPEN && state.audioReadyMessage) return;
       throw new Error("audio websocket timeout");
     }
@@ -1312,6 +1362,7 @@
     claimAudioChannel();
     updatePill(elements["rtty-audio-state"], "Audio connecting", "is-warn");
     try {
+      await waitForAudioRelease();
       await new Promise((resolve, reject) => {
         const socket = new WebSocket(websocketUrl("/api/v1/audio/ws"));
         state.socket = socket;
@@ -2062,6 +2113,11 @@
     window.addEventListener("freerig710-settings-changed", () => {
       applySharedStationSettings();
       void loadLogStatus();
+    });
+    // The station identity and the log destinations are set in the main page,
+    // usually in another tab: read them again when the operator comes back.
+    window.addEventListener("focus", () => {
+      if (Date.now() - state.logStatusRequestedAt >= LOG_STATUS_REFRESH_MIN_MS) void loadLogStatus();
     });
   }
 

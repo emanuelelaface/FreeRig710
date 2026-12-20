@@ -1,6 +1,6 @@
 # FreeRig710
 
-**FreeRig710** is a self-hosted browser station for the **Yaesu FT-710**, built around a **Waveshare ESP32-P4-NANO**. The ESP32-P4 handles CAT, USB audio, the FT-710 external-display capture, the HTTP/WebSocket API and the guarded transmit path; the browser provides the radio UI plus FT8, JS8, RTTY and Winlink/ARDOP operating consoles.
+**FreeRig710** is a self-hosted browser station for the **Yaesu FT-710**, built around a **Waveshare ESP32-P4-NANO**. The ESP32-P4 handles CAT, USB audio, the FT-710 external-display capture, the HTTP/WebSocket API and the guarded transmit path; the browser provides the radio UI plus FT8, JS8, RTTY, JTTY and Winlink/ARDOP operating consoles.
 
 If you like this project and want a fully assembled and tested board, you can purchase it on [Tindie](https://www.tindie.com/products/burglar_ot/freerig-710/). By doing so, you will support the future development of the project.
 
@@ -42,13 +42,14 @@ FreeRig710 is not affiliated with or endorsed by Yaesu. "Yaesu" and "FT-710" ide
 - [FT8](docs/FT8.md) - integrated browser FT8 operation, waterfall, QSO automation and shared logging.
 - [JS8](docs/JS8.md) - native browser JS8 operation, heartbeat replies, directed messages and shared logging.
 - [RTTY](docs/RTTY.md) - browser Baudot/ITA2 AFSK decode, staged digital audio transmit and manual logging.
+- [JTTY](docs/JTTY.md) - browser decode and staged transmit of the WSJT-X JTTY keyboard-to-keyboard mode, macros and logging.
 - [Winlink / ARDOP](docs/WINLINK.md) - browser Winlink client, gateway CSV import, dial/center frequency handling and DL2MAN credits.
 - [Logging](docs/QRZ_LOGBOOK.md) - QRZ API key storage, GridTracker WSJT-X UDP integration, QSO upload, ADI import and QRZ sync.
 - [Apache deployment](docs/APACHE.md) - HTTPS reverse proxy and form-login protection.
 - [Architecture](docs/ARCHITECTURE.md) - firmware/frontend components and API paths.
 - [Printable case](hardware/case/README.md) - STL notes for the supplied ESP32-P4 enclosure.
 - [Security](SECURITY.md) - security and RF safety reporting notes.
-- [Third-party notices](THIRD_PARTY_NOTICES.md) - FT8, JS8, Winlink and data-license attribution.
+- [Third-party notices](THIRD_PARTY_NOTICES.md) - FT8, JS8, JTTY, Winlink and data-license attribution.
 - [Changelog](CHANGELOG.md) - release history.
 
 ## Repository Layout

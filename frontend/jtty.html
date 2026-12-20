@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FreeRig710 · JTTY</title>
+  <link rel="stylesheet" href="styles.css?v=1.0-jtty1">
+  <link rel="stylesheet" href="jtty-page.css?v=1.0-jtty2">
+</head>
+<body class="jtty-page-body">
+  <main class="jtty-page-shell">
+    <header class="jtty-page-header">
+      <div class="jtty-title-block">
+        <p class="eyebrow">FREERIG710 · YAESU FT-710</p>
+        <h1>JTTY Operating Console</h1>
+      </div>
+      <div class="jtty-header-status" aria-label="JTTY operating status">
+        <span id="jtty-radio-state" class="jtty-page-pill">RADIO --</span>
+        <span id="jtty-audio-state" class="jtty-page-pill">AUDIO OFF</span>
+        <span id="jtty-rx-state" class="jtty-page-pill">RX OFF</span>
+        <span id="jtty-tx-state" class="jtty-page-pill">TX IDLE</span>
+        <span id="jtty-clock-state" class="jtty-page-pill">CLOCK --</span>
+        <a class="station-button jtty-back-button" href="index.html">Main radio</a>
+      </div>
+    </header>
+
+    <section class="card jtty-waterfall-card" aria-label="JTTY waterfall">
+      <div class="jtty-section-title jtty-waterfall-title">
+        <strong id="jtty-waterfall-range">Waterfall 2800 Hz · 200-3000</strong>
+        <span id="jtty-tone-label">RX 1500 Hz · TX 1500 Hz</span>
+      </div>
+      <div id="jtty-axis-top" class="jtty-axis jtty-axis-top" aria-hidden="true">
+        <span style="--jtty-axis-left:0%">200</span><span style="--jtty-axis-left:14.29%">600</span><span style="--jtty-axis-left:28.57%">1000</span><span style="--jtty-axis-left:42.86%">1400</span><span style="--jtty-axis-left:57.14%">1800</span><span style="--jtty-axis-left:71.43%">2200</span><span style="--jtty-axis-left:85.71%">2600</span><span style="--jtty-axis-left:100%">3000 Hz</span>
+      </div>
+      <div id="jtty-call-labels" class="jtty-call-labels" aria-label="Stations heard"></div>
+      <div class="jtty-waterfall-wrap" id="jtty-waterfall-hitbox" title="Click: RX frequency · Shift+click: TX frequency">
+        <canvas id="jtty-waterfall" width="1200" height="210" aria-label="JTTY waterfall from 200 to 3000 Hz"></canvas>
+        <div id="jtty-rx-cursor" class="jtty-band-cursor jtty-rx-cursor" aria-hidden="true"><span>RX</span></div>
+        <div id="jtty-tx-cursor" class="jtty-band-cursor jtty-tx-cursor" aria-hidden="true"><span>TX</span></div>
+      </div>
+      <div class="jtty-strip">
+        <div><span>UTC</span><strong id="jtty-utc">--:--:-- UTC</strong></div>
+        <div><span>Dial</span><strong id="jtty-rx-dial">--.---.---</strong></div>
+        <div><span>RX Level</span><strong id="jtty-audio-level">-- dBFS</strong></div>
+        <div><span>RX / TX audio</span><strong id="jtty-rx-tx-audio">1500 / 1500 Hz</strong></div>
+        <div><span>Decoder</span><strong id="jtty-decoder-state">idle</strong></div>
+      </div>
+    </section>
+
+    <section class="card jtty-control-strip" aria-label="JTTY radio and modem controls">
+      <div class="jtty-band-button-row" id="jtty-band-buttons" aria-label="JTTY band selection">
+        <button type="button" data-band="160m">160</button><button type="button" data-band="80m">80</button><button type="button" data-band="40m">40</button><button type="button" data-band="30m">30</button><button type="button" data-band="20m">20</button><button type="button" data-band="17m">17</button><button type="button" data-band="15m">15</button><button type="button" data-band="12m">12</button><button type="button" data-band="10m">10</button><button type="button" data-band="6m">6</button>
+      </div>
+      <label class="jtty-native-band-select"><span>Band</span>
+        <select id="jtty-band-select">
+          <option value="">Select band...</option>
+        </select>
+      </label>
+      <div class="jtty-tune-row">
+        <label class="jtty-readout-box jtty-control-cell"><span>Dial MHz (USB)</span><input id="jtty-dial-mhz" type="number" min="0.1" max="75" step="0.000001" inputmode="decimal"></label>
+        <button id="jtty-tune-dial" type="button">Tune</button>
+        <button id="jtty-tune-preset" type="button">Preset</button>
+        <button id="jtty-tx-to-rx" type="button" title="Move the TX frequency to the RX frequency">TX ← RX</button>
+      </div>
+      <div class="jtty-readouts">
+        <label class="jtty-readout-box jtty-control-cell"><span>Monitor</span><span class="jtty-switch-line"><input id="jtty-enabled" type="checkbox"><strong>RX</strong></span></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>RX Hz</span><input id="jtty-rx-hz" type="number" min="200" max="2900" step="1" value="1500"></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>TX Hz</span><input id="jtty-tx-hz" type="number" min="300" max="2800" step="1" value="1500"></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>TX follows RX</span><span class="jtty-switch-line"><input id="jtty-tx-lock" type="checkbox" checked><strong>LOCK</strong></span></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>F Tol</span><select id="jtty-ftol"><option value="10">10 Hz</option><option value="20" selected>20 Hz</option><option value="50">50 Hz</option><option value="100">100 Hz</option><option value="200">200 Hz</option></select></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>TX Level</span><div class="jtty-inline-input"><input id="jtty-tx-level" type="number" min="-40" max="-12" step="1" value="-28"><strong>dBFS</strong></div></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>Contest</span><select id="jtty-profile"><option value="none" selected>None (serial)</option><option value="rtty-roundup">RTTY Roundup</option><option value="field-day">Field Day</option></select></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>Exchange</span><input id="jtty-exchange" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="serial"></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>Serial</span><input id="jtty-serial" type="number" min="0" max="131071" step="1" value="1"></label>
+        <label class="jtty-readout-box jtty-control-cell"><span>RX text</span><span class="jtty-switch-line"><input id="jtty-lower-case" type="checkbox"><strong>lower</strong></span></label>
+      </div>
+      <p id="jtty-radio-config-state" class="help jtty-operating-note">Select a band to configure DATA-U and tune the JTTY dial frequency. Click the waterfall to set the RX frequency.</p>
+    </section>
+
+    <section class="jtty-operating-layout">
+      <article class="card jtty-activity-card">
+        <div class="jtty-section-title">
+          <strong>Band Activity</strong>
+          <button id="jtty-clear-rx" class="secondary small" type="button">Clear</button>
+        </div>
+        <div class="jtty-activity-head" aria-hidden="true"><span>UTC</span><span>dB</span><span>Hz</span><span>Message</span></div>
+        <div id="jtty-activity" class="jtty-activity" aria-live="polite" aria-label="All decoded JTTY messages"></div>
+        <dl class="status-list jtty-status-grid">
+          <div><dt>Decoder</dt><dd id="jtty-decoder-detail">idle</dd></div>
+          <div><dt>Frames</dt><dd id="jtty-frames">0</dd></div>
+          <div><dt>Last frame</dt><dd id="jtty-signal">--</dd></div>
+        </dl>
+      </article>
+
+      <article class="card jtty-tx-card">
+        <div class="jtty-section-title"><strong>RX Frequency</strong><span id="jtty-last-tx">idle</span></div>
+        <div id="jtty-qso-text" class="jtty-terminal" aria-live="polite" aria-label="Messages on the RX frequency and own transmissions"></div>
+        <div class="jtty-station-grid">
+          <label><span>My Call</span><input id="jtty-my-call" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Set in Settings" readonly></label>
+          <label><span>DX Call</span><input id="jtty-dx-call" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="%H"></label>
+          <label><span>Call next</span><input id="jtty-next-call" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="%Q"></label>
+          <label><span>Rcvd</span><input id="jtty-rcvd" type="text" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="exchange received"></label>
+        </div>
+        <div class="jtty-macro-bar">
+          <div class="jtty-macro-sets" role="group" aria-label="Macro set">
+            <button type="button" data-macro-set="run">Run</button><button type="button" data-macro-set="sp">S&amp;P</button><button type="button" data-macro-set="chat">Chat</button>
+          </div>
+          <label class="jtty-check"><input id="jtty-call-prefix" type="checkbox" checked><span>MyCall: prefix</span></label>
+        </div>
+        <div id="jtty-macros" class="jtty-macros" aria-label="Function key macros"></div>
+        <textarea id="jtty-message" rows="3" maxlength="320" spellcheck="false" autocapitalize="characters" placeholder="Type a message and press Enter"></textarea>
+        <div class="jtty-tx-actions">
+          <button id="jtty-send" type="button" class="jtty-primary">Send</button>
+          <button id="jtty-clear-tx" type="button">Clear</button>
+          <button id="jtty-halt" type="button" class="danger" disabled>Halt TX (Esc)</button>
+        </div>
+        <dl class="status-list jtty-tx-status">
+          <div><dt>TX status</dt><dd id="jtty-tx-detail">idle</dd></div>
+          <div><dt>Frames</dt><dd id="jtty-tx-frames">--</dd></div>
+          <div><dt>Staged</dt><dd id="jtty-staged-bytes">--</dd></div>
+        </dl>
+        <details class="jtty-macro-editor">
+          <summary>Edit macros</summary>
+          <p class="help">%M my call · %H DX call · %Q call next · %E exchange · %N serial · %G grid · %R report · %[ %] send at once · %L log the QSO</p>
+          <div id="jtty-macro-editor-rows" class="jtty-macro-editor-rows"></div>
+          <button id="jtty-macro-restore" type="button" class="secondary small">Restore defaults</button>
+        </details>
+      </article>
+    </section>
+
+    <section class="card jtty-log-card" aria-label="JTTY log">
+      <div class="jtty-section-title"><strong>Log</strong><span id="jtty-log-status">CHECKING</span></div>
+      <dl class="status-list jtty-log-preview">
+        <div><dt>My call</dt><dd id="jtty-log-station-call">Not configured</dd></div>
+        <div><dt>TX frequency</dt><dd id="jtty-log-tx-frequency">--.---.---</dd></div>
+        <div><dt>RX frequency</dt><dd id="jtty-log-rx-frequency">--.---.---</dd></div>
+        <div><dt>Band</dt><dd id="jtty-log-band">--</dd></div>
+        <div><dt>Mode</dt><dd id="jtty-log-mode">MFSK / JTTY</dd></div>
+        <div><dt>Power</dt><dd id="jtty-log-power">--</dd></div>
+        <div><dt>UTC</dt><dd id="jtty-log-utc">--</dd></div>
+      </dl>
+      <form id="jtty-log-form" class="jtty-log-form">
+        <label><span>Call</span><input id="jtty-log-call" type="text" minlength="3" maxlength="16" pattern="[A-Za-z0-9/]+" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+        <label><span>Grid</span><input id="jtty-log-grid" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <label><span>RST sent</span><input id="jtty-log-rst-sent" type="text" maxlength="7" value="599"></label>
+        <label><span>RST received</span><input id="jtty-log-rst-rcvd" type="text" maxlength="7" value="599"></label>
+        <label class="jtty-log-notes"><span>Notes</span><input id="jtty-log-notes" type="text" maxlength="120" placeholder="Optional"></label>
+        <button id="jtty-log-submit" type="submit" disabled>Log QSO</button>
+      </form>
+      <p id="jtty-log-result" class="help jtty-log-result" aria-live="polite">Log status checking...</p>
+    </section>
+
+    <details class="card jtty-diagnostics-card">
+      <summary>Developer diagnostics</summary>
+      <pre id="jtty-log" class="jtty-log">JTTY page loading...</pre>
+    </details>
+
+    <p class="help jtty-page-footer-status">FreeRig710 · browser JTTY (WSJT-X 3.2+ compatible 4-GFSK) over the existing FT-710 CAT and staged digital audio path.</p>
+    <p class="help jtty-page-notice">The JTTY codec and receiver of this page are based on WSJT-X code and licensed GPL-3.0-or-later; FreeRig710 is not affiliated with or endorsed by the WSJT Development Team. The algorithms, source code, look-and-feel of WSJT-X, MAP65, QMAP, and related programs, and protocol specifications for the modes FSK441, FST4, FST4W, FT4, FT8, ISCAT, JT4, JT6M, JT9, JT65, JTMS, JTTY, MSK144, QRA64, Q65, and WSPR are Copyright (C) 2001-2026 by one or more of the following authors: Joseph Taylor, K1JT; Bill Somerville, G4WJS; Steven Franke, K9AN; Nico Palermo, IV3NWV; Greg Beam, KI7MT; Michael Black, W9MDB; Edson Pereira, PY2SDR; Philip Karn, KA9Q; Uwe Risse, DG2YCB; Brian Moran, N9ADG; Roger Rehr, W3SZ; John Nelson, G4KLA; Charlie Suckling, DL3WDG; Terrell Deppe, KJ5HST; David Christle, KD0BTO; and other members of the WSJT™ Development Team.</p>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <script src="config.js?v=1.0"></script>
+  <script src="settings.js?v=1.0-settings2"></script>
+  <script src="jtty-codec.js?v=1.0-jtty2"></script>
+  <script src="jtty-page.js?v=1.0-jtty2"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Logging integrations
 
-FreeRig710 has a shared **Log** configuration used by the main radio page, FT8, JS8 and RTTY.
+FreeRig710 has a shared **Log** configuration used by the main radio page, FT8, JS8, RTTY and JTTY.
 
 Supported destinations:
 
@@ -29,7 +29,9 @@ Leaving the QRZ key field blank while saving keeps the existing saved key. Disab
 
 ## Manual QSO Logging
 
-The main page, FT8, JS8 and RTTY expose a **Log QSO** form. Submitting it calls the ESP32 once; the firmware uploads ADIF to QRZ and emits WSJT-X **QSO Logged** plus **Logged ADIF** messages to GridTracker for the enabled destinations.
+The main page, FT8, JS8, RTTY and JTTY expose a **Log QSO** form. Submitting it calls the ESP32 once; the firmware uploads ADIF to QRZ and emits WSJT-X **QSO Logged** plus **Logged ADIF** messages to GridTracker for the enabled destinations.
+
+JTTY contacts are logged as WSJT-X logs them: ADIF mode `MFSK` with `SUBMODE=JTTY` (mode `JTTY` towards GridTracker). The firmware accepts log mode `JTTY` from this source tree on; see [JTTY.md](JTTY.md#logging).
 
 If both QRZ and GridTracker are enabled, the job succeeds only when both destinations accept the QSO. The status JSON includes per-destination details so the UI can report partial failures.
 

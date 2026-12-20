@@ -46,6 +46,16 @@ static const char *TAG = "control_api";
 static httpd_handle_t s_server;
 static portMUX_TYPE s_ws_mux = portMUX_INITIALIZER_UNLOCKED;
 static int s_audio_ws_fd = -1;
+/* lwIP hands out the lowest free descriptor, so a browser tab that connects
+ * right after another one let the audio go usually gets the same fd number
+ * again.  The fd alone therefore cannot tell the old session from the new one.
+ * The generation can: it changes whenever an audio WebSocket session starts or
+ * ends.  Protected by s_ws_mux. */
+static uint32_t s_audio_ws_generation;
+/* Held by the one sender task that may read the RX PCM stream.  A FreeRTOS
+ * stream buffer allows a single blocked reader; a second one fails
+ * configASSERT() in xStreamBufferReceive() and reboots the ESP32. */
+static SemaphoreHandle_t s_audio_ws_reader_mutex;
 static uint32_t s_audio_ws_sessions;
 static uint32_t s_audio_ws_disconnects;
 static uint64_t s_audio_ws_rx_bytes;
@@ -1295,6 +1305,8 @@ static bool adif_mode(const char *radio, const char *override, const char *sub_o
         else if (!strcasecmp(override, "FT4")) { snprintf(mode, ms, "MFSK"); snprintf(sub, ss, "FT4"); }
         else if (!strcasecmp(override, "JS8")) { snprintf(mode, ms, "MFSK"); snprintf(sub, ss, "JS8"); }
         else if (!strcasecmp(override, "MFSK") && sub_override && !strcasecmp(sub_override, "JS8")) { snprintf(mode, ms, "MFSK"); snprintf(sub, ss, "JS8"); }
+        else if (!strcasecmp(override, "JTTY")) { snprintf(mode, ms, "MFSK"); snprintf(sub, ss, "JTTY"); }
+        else if (!strcasecmp(override, "MFSK") && sub_override && !strcasecmp(sub_override, "JTTY")) { snprintf(mode, ms, "MFSK"); snprintf(sub, ss, "JTTY"); }
         else if (!strcasecmp(override, "PSK31")) { snprintf(mode, ms, "PSK"); snprintf(sub, ss, "PSK31"); }
         else if (!strcasecmp(override, "RTTY")) snprintf(mode, ms, "RTTY");
         else if (!strcasecmp(override, "SSB")) { snprintf(mode, ms, "SSB"); if (!strcasecmp(radio, "USB") || !strcasecmp(radio, "LSB")) snprintf(sub, ss, "%s", radio); }
@@ -2759,6 +2771,18 @@ static bool audio_ws_is_active(int fd)
     return active;
 }
 
+/* True while the session a sender task was started for still owns the audio.
+ * audio_ws_is_active(fd) is not enough for that: the fd number comes back with
+ * the next connection. */
+static bool audio_ws_session_is_current(int fd, uint32_t generation)
+{
+    bool current;
+    portENTER_CRITICAL(&s_ws_mux);
+    current = s_audio_ws_fd == fd && s_audio_ws_generation == generation;
+    portEXIT_CRITICAL(&s_ws_mux);
+    return current;
+}
+
 static uint64_t monotonic_ms(void)
 {
     return (uint64_t)(esp_timer_get_time() / 1000ULL);
@@ -4139,12 +4163,17 @@ static esp_err_t ft8_tune_stop_handler(httpd_req_t *req)
     return send_json(req, o);
 }
 
-static void audio_ws_close(int fd)
+/* Ends the audio session that owns `fd`.  With `only_generation` set it does so
+ * only if that session is still the one the caller was started for: a sender
+ * task that outlived its connection must not tear down the next one. */
+static void audio_ws_close_session(int fd, const uint32_t *only_generation)
 {
     bool mine = false;
+    uint32_t closed_generation = 0;
     portENTER_CRITICAL(&s_ws_mux);
-    if (s_audio_ws_fd == fd) {
+    if (s_audio_ws_fd == fd && (only_generation == NULL || s_audio_ws_generation == *only_generation)) {
         s_audio_ws_fd = -1;
+        closed_generation = ++s_audio_ws_generation;
         s_audio_tx_source = AUDIO_TX_SOURCE_NONE;
         s_audio_ws_disconnects++;
         mine = true;
@@ -4156,27 +4185,57 @@ static void audio_ws_close(int fd)
         digital_tx_request_stop("audio WebSocket disconnected");
         (void)manual_audio_tx_set(false);
         ft710_audio_tx_input_reset();
-        ft710_audio_pcm_stream_close();
+        /* Releasing PTT can wait on CAT.  If the next session started in the
+         * meantime, the RX PCM stream is its stream now and stays open. */
+        portENTER_CRITICAL(&s_ws_mux);
+        const bool still_closed = s_audio_ws_fd < 0 && s_audio_ws_generation == closed_generation;
+        portEXIT_CRITICAL(&s_ws_mux);
+        if (still_closed) ft710_audio_pcm_stream_close();
         if (!ft8_tx_is_running()) ft8_waveform_clear();
         if (!digital_tx_is_running()) digital_waveform_clear();
         ESP_LOGI(TAG, "audio WS closed fd=%d; TX source NONE; PTT forced RX", fd);
     }
 }
-static void audio_ws_sender(void*arg)
+
+static void audio_ws_close(int fd)
 {
-    int fd=(int)(intptr_t)arg;
-    vTaskDelay(pdMS_TO_TICKS(120));
-    if (!audio_ws_is_active(fd)) { vTaskDelete(NULL); return; }
+    audio_ws_close_session(fd, NULL);
+}
+
+typedef struct {
+    int fd;
+    uint32_t generation;
+} audio_ws_sender_args_t;
+
+static void audio_ws_sender(void *arg)
+{
+    audio_ws_sender_args_t *args = (audio_ws_sender_args_t *)arg;
+    const int fd = args->fd;
+    const uint32_t generation = args->generation;
+    free(args);
     httpd_handle_t server=s_server;
     httpd_ws_frame_t f={0};
     const char ready[]="{\"type\":\"ready\",\"sample_rate\":48000,\"tx_sample_rate\":48000,\"channels\":1,\"bits_per_sample\":16,\"ptt_mode\":\"latching\",\"ptt_watchdog_ms\":1500,\"tx_source\":\"NONE\",\"tx_source_model\":\"NONE|MICROPHONE|FT8|DIGITAL\",\"ft8_tx_audio\":true,\"ft8_tune\":true,\"ft8_auto_ptt\":true,\"digital_staged_tx\":true}";
-    f.type=HTTPD_WS_TYPE_TEXT;f.payload=(uint8_t*)ready;f.len=strlen(ready);
-    if (httpd_ws_send_data(server,fd,&f) != ESP_OK) { audio_ws_close(fd); vTaskDelete(NULL); return; }
-    (void)httpd_sess_update_lru_counter(server, fd);
-    uint8_t*buf=malloc(AUDIO_WS_RX_CHUNK);
-    if(!buf){audio_ws_close(fd);vTaskDelete(NULL);return;}
+    uint8_t *buf = NULL;
     uint32_t audio_missing_ms = 0;
-    while(audio_ws_is_active(fd) && httpd_ws_get_fd_info(server,fd)==HTTPD_WS_CLIENT_WEBSOCKET){
+    bool reading = false;
+
+    vTaskDelay(pdMS_TO_TICKS(120));
+    /* The sender of the previous session can still be inside its last PCM
+     * read (up to 100 ms).  Wait until it has left; give up as soon as this
+     * session is no longer the current one. */
+    while (!reading) {
+        if (!audio_ws_session_is_current(fd, generation)) { vTaskDelete(NULL); return; }
+        reading = xSemaphoreTake(s_audio_ws_reader_mutex, pdMS_TO_TICKS(50)) == pdTRUE;
+    }
+    if (!audio_ws_session_is_current(fd, generation)) goto done;
+
+    f.type=HTTPD_WS_TYPE_TEXT;f.payload=(uint8_t*)ready;f.len=strlen(ready);
+    if (httpd_ws_send_data(server,fd,&f) != ESP_OK) goto done;
+    (void)httpd_sess_update_lru_counter(server, fd);
+    buf=malloc(AUDIO_WS_RX_CHUNK);
+    if(!buf) goto done;
+    while(audio_ws_session_is_current(fd, generation) && httpd_ws_get_fd_info(server,fd)==HTTPD_WS_CLIENT_WEBSOCKET){
         ft710_audio_status_t rx_status;
         ft710_audio_get_status(&rx_status);
         if (!rx_status.streaming || !rx_status.device_open) {
@@ -4194,8 +4253,19 @@ static void audio_ws_sender(void*arg)
             continue;
         }
         audio_missing_ms = 0;
+        if (!rx_status.pcm_consumer_active) {
+            /* The teardown of the previous session ran late and closed the
+             * PCM stream under this one.  Take it back; without a consumer
+             * the read below returns at once and this loop would spin.  If
+             * this session has ended in the meantime, leave the stream closed. */
+            if (ft710_audio_pcm_stream_open() && !audio_ws_session_is_current(fd, generation)) {
+                ft710_audio_pcm_stream_close();
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
         size_t n=ft710_audio_pcm_stream_read(buf,AUDIO_WS_RX_CHUNK,100);
-        if (!audio_ws_is_active(fd)) break;
+        if (!audio_ws_session_is_current(fd, generation)) break;
         if(n){
             memset(&f,0,sizeof(f));f.type=HTTPD_WS_TYPE_BINARY;f.payload=buf;f.len=n;
             esp_err_t e=httpd_ws_send_data(server,fd,&f);
@@ -4204,7 +4274,12 @@ static void audio_ws_sender(void*arg)
             portENTER_CRITICAL(&s_ws_mux);s_audio_ws_rx_bytes+=n;portEXIT_CRITICAL(&s_ws_mux);
         }
     }
-    free(buf);audio_ws_close(fd);vTaskDelete(NULL);
+done:
+    free(buf);
+    /* Let the next sender read before the teardown below, which can wait on CAT. */
+    xSemaphoreGive(s_audio_ws_reader_mutex);
+    audio_ws_close_session(fd, &generation);
+    vTaskDelete(NULL);
 }
 static esp_err_t ws_send_text_req(httpd_req_t *req, const char *text)
 {
@@ -4235,19 +4310,28 @@ static esp_err_t audio_ws_post_handshake(httpd_req_t *req)
 {
     int fd = httpd_req_to_sockfd(req);
 
+    if (s_audio_ws_reader_mutex == NULL) return ESP_ERR_INVALID_STATE;
+    audio_ws_sender_args_t *sender_args = malloc(sizeof(*sender_args));
+    if (sender_args == NULL) return ESP_ERR_NO_MEM;
+
     portENTER_CRITICAL(&s_ws_mux);
     int old = s_audio_ws_fd;
     portEXIT_CRITICAL(&s_ws_mux);
-    if (old >= 0 && old != fd) {
+    if (old >= 0) {
+        /* old == fd happens too: the HTTP server dropped the previous
+         * connection on its own (its LRU purge does that) and lwIP gave the
+         * descriptor to this one.  It is still another session and is ended
+         * like any other; only its socket is already gone. */
         ESP_LOGI(TAG, "audio WS takeover: closing stale fd=%d for new fd=%d", old, fd);
         audio_ws_close(old);
-        (void)httpd_sess_trigger_close(s_server, old);
+        if (old != fd) (void)httpd_sess_trigger_close(s_server, old);
     }
 
     if (!ft710_audio_pcm_stream_open()) {
         ft710_audio_pcm_stream_close();
         if (!ft710_audio_pcm_stream_open()) {
             ESP_LOGW(TAG, "audio WS post-handshake fd=%d: RX PCM stream is not ready", fd);
+            free(sender_args);
             return ESP_FAIL;
         }
     }
@@ -4255,15 +4339,18 @@ static esp_err_t audio_ws_post_handshake(httpd_req_t *req)
     ft710_audio_tx_input_reset();
     portENTER_CRITICAL(&s_ws_mux);
     s_audio_ws_fd = fd;
+    sender_args->fd = fd;
+    sender_args->generation = ++s_audio_ws_generation;
     s_audio_tx_source = AUDIO_TX_SOURCE_NONE;
     s_audio_ws_sessions++;
     portEXIT_CRITICAL(&s_ws_mux);
     (void)httpd_sess_update_lru_counter(s_server, fd);
 
     BaseType_t ok = xTaskCreate(audio_ws_sender, "audio_ws_tx", AUDIO_WS_TASK_STACK,
-                                (void *)(intptr_t)fd, AUDIO_WS_TASK_PRIO, NULL);
+                                sender_args, AUDIO_WS_TASK_PRIO, NULL);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "audio WS post-handshake fd=%d: sender task allocation failed", fd);
+        free(sender_args);
         audio_ws_close(fd);
         return ESP_ERR_NO_MEM;
     }
@@ -4272,18 +4359,38 @@ static esp_err_t audio_ws_post_handshake(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* The peer sent a CLOSE frame, or its socket died (the HTTP server reports
+ * that as a CLOSE frame whose header cannot be read).  Either way the audio
+ * session ends here.
+ *
+ * For a CLOSE frame the server has already marked the connection and queues
+ * its own close of that session slot when this request ends.  Returning an
+ * error on top of that closes the socket twice: now, and once more from the
+ * queue a server loop later.  By then the slot can belong to the next
+ * connection - typically the tab that is taking the audio over - and that
+ * connection gets dropped.  So report success and leave the socket to the
+ * queued close.  The status code and reason are read first: left unread they
+ * make the server look at this connection again and queue a second close. */
+static esp_err_t audio_ws_end_of_connection(httpd_req_t *req, httpd_ws_frame_t *frame, esp_err_t header_err)
+{
+    audio_ws_close(httpd_req_to_sockfd(req));
+    if (frame->type != HTTPD_WS_TYPE_CLOSE) return header_err != ESP_OK ? header_err : ESP_FAIL;
+    if (header_err == ESP_OK && frame->len > 0) {
+        uint8_t reason[125];    /* a control frame carries at most 125 bytes */
+        if (frame->len > sizeof(reason)) return ESP_FAIL;
+        frame->payload = reason;
+        if (httpd_ws_recv_frame(req, frame, frame->len) != ESP_OK) return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t audio_ws_handler(httpd_req_t *req)
 {
     const int fd = httpd_req_to_sockfd(req);
     httpd_ws_frame_t frame = {0};
     esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
-    if (err != ESP_OK) {
-        audio_ws_close(fd);
-        return err;
-    }
-    if (frame.type == HTTPD_WS_TYPE_CLOSE) {
-        audio_ws_close(fd);
-        return ESP_FAIL;
+    if (err != ESP_OK || frame.type == HTTPD_WS_TYPE_CLOSE) {
+        return audio_ws_end_of_connection(req, &frame, err);
     }
     if (frame.len > 16384) {
         ESP_LOGW(TAG, "audio WS fd=%d oversized frame: %u", fd, (unsigned)frame.len);
@@ -4605,6 +4712,10 @@ esp_err_t control_api_register(httpd_handle_t server)
     if (s_manual_tx_mutex == NULL) {
         s_manual_tx_mutex = xSemaphoreCreateMutex();
         if (s_manual_tx_mutex == NULL) return ESP_ERR_NO_MEM;
+    }
+    if (s_audio_ws_reader_mutex == NULL) {
+        s_audio_ws_reader_mutex = xSemaphoreCreateMutex();
+        if (s_audio_ws_reader_mutex == NULL) return ESP_ERR_NO_MEM;
     }
     if (s_qrz_fetch_page_mutex == NULL) {
         s_qrz_fetch_page_mutex = xSemaphoreCreateMutex();
