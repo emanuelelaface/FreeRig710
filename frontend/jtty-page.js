@@ -7,20 +7,33 @@
 // The browser decodes the FT-710 USB receive audio in a Worker (jtty-rx.js)
 // and synthesizes transmit audio (jtty-codec.js); the ESP32 stages that PCM
 // and owns PTT through the guarded staged digital TX path, as for RTTY.
+//
+// The radio works in split, as for FT8 and JS8: VFO A receives on the dial,
+// every transmission is the same audio (lowest tone at TX_AUDIO_HZ) and VFO B
+// carries the rest, so that the lowest tone is sent at dial + TX Hz.
 (() => {
   const codec = (typeof window !== "undefined" && window.FT710_JTTY_CODEC)
     || (typeof globalThis !== "undefined" ? globalThis.FT710_JTTY_CODEC : null);
   if (!codec) throw new Error("jtty-page.js needs jtty-codec.js loaded first");
 
-  const ASSET_VERSION = "1.0-jtty3";
+  const ASSET_VERSION = "1.0-jtty4";
   const SAMPLE_RATE = 48000;
   const DF_LOW = 200;
   const DF_HIGH = 3000;
   const DEFAULT_AUDIO_HZ = 1500;              // WSJT-X default Rx/Tx audio frequency (tone 0)
   const RX_HZ_MIN = 200;
   const RX_HZ_MAX = 2900;
-  const TX_HZ_MIN = 300;
-  const TX_HZ_MAX = 2800;
+  const TX_HZ_MIN = RX_HZ_MIN;                // split: TX Hz is an offset of VFO B, not an audio
+  const TX_HZ_MAX = RX_HZ_MAX;                // frequency, and may be anywhere RX Hz may be
+  // Tone 0 of every transmitted waveform. From 1500 Hz up the audio harmonics
+  // of the tones start at 3 kHz, at the edge of the transmit filter or beyond
+  // it (why WSJT-X keeps its split audio between 1500 and 2000 Hz), and the
+  // TX level found once holds for any TX Hz.
+  const TX_AUDIO_HZ = 1500;
+  const VFO_MATCH_HZ = 5;                     // a VFO is where it should be within this, as for FT8
+  const TX_VFO_SETTLE_MS = 250;               // TX Hz must rest this long before VFO B follows
+  const SPLIT_CHECK_MAX_AGE_MS = 2000;        // a radio check older than this is repeated before keying
+  const POLLED_DIAL_HOLD_MS = 2500;           // /api/v1/state lags behind a dial this page has just set
   const SIGNAL_SPAN_HZ = 3 * codec.TONE_SPACING_HZ;   // tone 0 to tone 3
   const SIGNAL_WIDTH_HZ = 125;                // nominal half-power bandwidth
   const DEFAULT_TOLERANCE_HZ = 20;
@@ -241,6 +254,12 @@
     waiters: [],
     rxEnabled: false,
     configuring: false,
+    configGeneration: 0,
+    radioQueue: Promise.resolve(),
+    splitReady: false,
+    txVfoHz: NaN,
+    txVfoTimer: 0,
+    dialSetAt: 0,
     txBusy: false,
     txOnAir: false,
     txAbort: false,
@@ -287,7 +306,7 @@
       "jtty-radio-state", "jtty-audio-state", "jtty-rx-state", "jtty-tx-state", "jtty-clock-state",
       "jtty-waterfall", "jtty-waterfall-hitbox", "jtty-waterfall-range", "jtty-axis-top",
       "jtty-call-labels", "jtty-rx-cursor", "jtty-tx-cursor", "jtty-tone-label",
-      "jtty-utc", "jtty-rx-dial", "jtty-audio-level", "jtty-rx-tx-audio", "jtty-decoder-state",
+      "jtty-utc", "jtty-rx-dial", "jtty-audio-level", "jtty-tx-vfo-b", "jtty-decoder-state",
       "jtty-band-buttons", "jtty-band-select", "jtty-dial-mhz", "jtty-tune-dial", "jtty-tune-preset", "jtty-tx-to-rx",
       "jtty-enabled", "jtty-rx-hz", "jtty-tx-hz", "jtty-tx-lock", "jtty-ftol", "jtty-tx-level",
       "jtty-profile", "jtty-exchange", "jtty-serial", "jtty-lower-case", "jtty-radio-config-state",
@@ -635,7 +654,8 @@
     if (elements["jtty-rx-hz"] && document.activeElement !== elements["jtty-rx-hz"]) elements["jtty-rx-hz"].value = String(state.rxHz);
     if (elements["jtty-tx-hz"] && document.activeElement !== elements["jtty-tx-hz"]) elements["jtty-tx-hz"].value = String(state.txHz);
     if (elements["jtty-tone-label"]) elements["jtty-tone-label"].textContent = `RX ${state.rxHz} Hz · TX ${state.txHz} Hz`;
-    if (elements["jtty-rx-tx-audio"]) elements["jtty-rx-tx-audio"].textContent = `${state.rxHz} / ${state.txHz} Hz`;
+    // What VFO B was last set to or found on; "--" until a band has set the radio up.
+    if (elements["jtty-tx-vfo-b"]) elements["jtty-tx-vfo-b"].textContent = state.splitReady ? formatKHz(state.txVfoHz) : "--";
     placeCursor(elements["jtty-rx-cursor"], state.rxHz);
     placeCursor(elements["jtty-tx-cursor"], state.txHz);
     if (elements["jtty-rx-dial"]) elements["jtty-rx-dial"].textContent = formatKHz(state.dialHz);
@@ -652,17 +672,21 @@
   }
 
   function setRxHz(hz, options = {}) {
+    const txBefore = state.txHz;
     state.rxHz = Math.round(clamp(Number(hz) || DEFAULT_AUDIO_HZ, RX_HZ_MIN, RX_HZ_MAX));
     if (state.txLock && !options.keepTx) state.txHz = Math.round(clamp(state.rxHz, TX_HZ_MIN, TX_HZ_MAX));
     updateFrequencyUi();
     configureDecoder();
     refreshNearFlags();
+    if (state.txHz !== txBefore) scheduleTxVfo();
     if (options.save !== false) saveSettings();
   }
 
   function setTxHz(hz, options = {}) {
+    const txBefore = state.txHz;
     state.txHz = Math.round(clamp(Number(hz) || DEFAULT_AUDIO_HZ, TX_HZ_MIN, TX_HZ_MAX));
     updateFrequencyUi();
+    if (state.txHz !== txBefore) scheduleTxVfo();
     if (options.save !== false) saveSettings();
   }
 
@@ -1240,7 +1264,9 @@
     return id || 1;
   }
 
-  async function stageDigitalPcm(pcm, label = "JTTY") {
+  // giveUp() is asked before every block: an Error it returns ends the upload
+  // (the radio check that runs meanwhile has found that there is no point).
+  async function stageDigitalPcm(pcm, label = "JTTY", giveUp = () => null) {
     await ensureAudio();
     if (!state.digitalStagedTx) throw new Error("ESP32 firmware does not advertise staged digital TX");
     if (!(pcm instanceof Int16Array) || pcm.length === 0) throw new Error("No JTTY PCM audio to stage");
@@ -1257,9 +1283,14 @@
       (message) => Promise.reject(new Error(message.error || "staged digital upload failed")),
       () => new Promise(() => {})
     );
+    // An upload that is halted or given up leaves these two waiting on their own.
+    readyWait.catch(() => null);
+    errorWait.catch(() => null);
     const chunkBytes = 16000;
     for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
       if (state.txAbort) throw new Error("JTTY TX halted");
+      const reason = giveUp();
+      if (reason) throw reason;
       while (state.socket && state.socket.bufferedAmount > 65536) {
         if (state.txAbort) throw new Error("JTTY TX halted");
         await sleep(2);
@@ -1359,11 +1390,8 @@
       showToast(plan.error, true);
       return false;
     }
+    // TX Hz of this transmission; moving it from here on is for the next one.
     const txHz = state.txHz;
-    if (txHz + SIGNAL_SPAN_HZ > DF_HIGH - 60) {
-      showToast("TX frequency is too close to the passband edge", true);
-      return false;
-    }
     state.txBusy = true;
     state.txAbort = false;
     setTxButtons();
@@ -1372,28 +1400,39 @@
     if (elements["jtty-tx-detail"]) elements["jtty-tx-detail"].textContent = "encoding";
     const summary = plan.messages.map((message) => message.text).join(" / ");
     let staged = null;
+    let shown = false;
     let completed = false;
     try {
       while (state.configuring) await sleep(80);
-      // The radio may have been changed since the band was selected.
+      // Is there a radio to key at all?
       await pollRadioState();
       const obstacle = radioNotReadyForTx();
       if (obstacle) throw new Error(obstacle);
       await ensureAudio();
+      // Always the same audio: VFO B puts it on dial + TX Hz.
       const pcm = codec.synthesizePcm(plan.messages, {
         sampleRate: SAMPLE_RATE,
-        f0: txHz,
+        f0: TX_AUDIO_HZ,
         levelDbfs: txLevelDbfs(),
         padMs: TX_PAD_MS,
       });
       if (pcm.byteLength > MAX_STAGED_BYTES) throw new Error("JTTY message exceeds staged TX buffer");
       if (elements["jtty-tx-frames"]) elements["jtty-tx-frames"].textContent = `${plan.frames.length} · ${plan.seconds.toFixed(1)} s`;
       if (elements["jtty-tx-detail"]) elements["jtty-tx-detail"].textContent = "uploading";
-      staged = await stageDigitalPcm(pcm, "JTTY");
+      // The radio is asked how it stands while the audio goes up to the
+      // ESP32; it is keyed only when both are done and the answer is recent.
+      let splitError = null;
+      const splitCheck = prepareSplitForTx(txHz).catch((error) => { splitError = error; return null; });
+      staged = await stageDigitalPcm(pcm, "JTTY", () => splitError);
+      let split = await splitCheck;
+      if (state.txAbort) throw new Error("JTTY TX halted");
+      if (splitError) throw splitError;
+      if (Date.now() - split.at > SPLIT_CHECK_MAX_AGE_MS) split = await prepareSplitForTx(txHz);
       if (state.txAbort) throw new Error("JTTY TX halted");
       if (elements["jtty-staged-bytes"]) elements["jtty-staged-bytes"].textContent = `${Math.round(staged.bytes / 1024)} KiB`;
       if (elements["jtty-last-tx"]) elements["jtty-last-tx"].textContent = `${formatUtc()} · ${summary.slice(0, 48)}`;
       for (const message of plan.messages) appendQsoLine(formatUtc(), displayText(message.text), true);
+      shown = true;
       updatePill(elements["jtty-tx-state"], "TX ON AIR", "is-bad");
       if (elements["jtty-tx-detail"]) elements["jtty-tx-detail"].textContent = `on air · ${txHz} Hz`;
       state.txOnAir = true;
@@ -1403,13 +1442,13 @@
       rememberSent(String(raw).trim());
       updatePill(elements["jtty-tx-state"], "TX COMPLETE", "is-ok");
       if (elements["jtty-tx-detail"]) elements["jtty-tx-detail"].textContent = "complete";
-      log(`JTTY TX complete (${plan.frames.length} frames, ${txHz} Hz): ${summary.slice(0, 120)}`);
+      log(`JTTY TX complete (${plan.frames.length} frames, TX ${txHz} Hz, VFO B ${formatKHz(split.vfoBHz)} kHz): ${summary.slice(0, 120)}`);
     } catch (error) {
       if (staged && !completed) {
         try { sendAudioControl({ type: "digital_tx_stop" }); } catch { /* socket already gone */ }
-        // The lines above are already in the pane: say that they did not go out in full.
-        appendQsoLine(formatUtc(), state.txAbort ? "(halted)" : "(not sent)", true);
       }
+      // The lines are already in the pane: say that they did not go out in full.
+      if (shown && !completed) appendQsoLine(formatUtc(), state.txAbort ? "(halted)" : "(not sent)", true);
       updatePill(elements["jtty-tx-state"], state.txAbort ? "TX HALTED" : "TX FAILED", state.txAbort ? "is-warn" : "is-bad");
       if (elements["jtty-tx-detail"]) elements["jtty-tx-detail"].textContent = state.txAbort ? "halted" : error.message;
       log(`JTTY TX failed: ${error.message}`, "bad");
@@ -1420,6 +1459,8 @@
       state.txAbort = false;
       setTxButtons();
       updateDecoderStatus();
+      // TX Hz or the dial was moved meanwhile: VFO B catches up now.
+      if (state.splitReady && txVfoBHz() !== state.txVfoHz) scheduleTxVfo();
       window.setTimeout(() => {
         if (!state.txBusy) updatePill(elements["jtty-tx-state"], "TX IDLE", "is-idle");
       }, 1800);
@@ -1491,64 +1532,259 @@
     await configureRadioForJtty({ tuneHz: band.hz });
   }
 
-  // DATA-U simplex on VFO A: the audio frequency on the waterfall is the
-  // offset above the dial on RF, for receive and for transmit alike.
-  async function configureRadioForJtty(options = {}) {
-    const band = JTTY_BANDS.find((item) => item.label === state.activeBand);
-    if (!band || state.configuring) return;
-    state.configuring = true;
-    const tuneHz = Number(options.tuneHz);
-    const shouldTune = Number.isFinite(tuneHz) && tuneHz > 0;
-    updatePill(elements["jtty-radio-config-state"], "Configuring", "is-warn");
+  // ------------------------------------------------------------ split A→B
+  //
+  // VFO A receives on the dial. Every transmission is the same audio, tone 0
+  // at TX_AUDIO_HZ; VFO B, the transmit VFO, is kept TX Hz - TX_AUDIO_HZ away
+  // from the dial, so that tone 0 goes out at dial + TX Hz wherever TX Hz is
+  // on the waterfall. The log needs nothing else: it records dial + TX Hz.
+
+  function txVfoBHz(txHz = state.txHz, dialHz = state.dialHz) {
+    const dial = Number(dialHz);
+    const audio = Number(txHz);
+    if (!Number.isFinite(dial) || dial <= 0 || !Number.isFinite(audio)) return NaN;
+    return Math.round(dial + audio - TX_AUDIO_HZ);
+  }
+
+  // One CAT sequence of this page at a time, in the order they were asked for:
+  // a band setup, VFO B following TX Hz and the check before a transmission
+  // never interleave their commands.
+  function queueRadio(job) {
+    const run = state.radioQueue.then(job);
+    state.radioQueue = run.catch(() => null);
+    return run;
+  }
+
+  const CAT_MODE_DATA_U = "C";
+  const CAT_MODE_NAMES = Object.freeze({
+    1: "LSB", 2: "USB", 3: "CW-U", 4: "FM", 5: "AM", 6: "RTTY-L", 7: "CW-L", 8: "DATA-L",
+    9: "RTTY-U", A: "DATA-FM", B: "FM-N", C: "DATA-U", D: "AM-N", E: "PSK", F: "DATA-FM-N",
+  });
+
+  async function catQuery(command, pattern) {
+    let result;
     try {
-      const radioState = await api("/api/v1/state");
-      state.radio = radioState || state.radio;
-      if (radioState?.radio_power !== "ON") throw new Error("Radio must be ON before selecting a JTTY band");
-      await post("/api/v1/radio/vfo/split", { mode: "OFF" });
-      await post("/api/v1/radio/vfo/select", { vfo: "A" });
-      await post("/api/v1/radio/mode", { mode: JTTY_RADIO_MODE, vfo: "A" });
-      await post("/api/v1/radio/mode", { mode: JTTY_RADIO_MODE, vfo: "B" }).catch(() => null);
-      if (shouldTune) {
-        await post("/api/v1/radio/frequency", { frequency_hz: Math.round(tuneHz), vfo: "A" });
-        state.dialHz = Math.round(tuneHz);
-        updateFrequencyUi();
-      }
-      await post("/api/v1/radio/vfo/select", { vfo: "A" });
-      await post("/api/v1/radio/vfo/split", { mode: "OFF" });
-      await post("/api/v1/radio/rf-sql-vr", { value: "RF" }).catch(() => null);
-      await post("/api/v1/radio/dnr", { enabled: false }).catch(() => null);
-      await post("/api/v1/radio/noise-blanker", { enabled: false }).catch(() => null);
-      await post("/api/v1/radio/auto-notch", { enabled: false }).catch(() => null);
-      await post("/api/v1/radio/filter", {
-        width_code: JTTY_FILTER_WIDTH_CODE,
-        shift_hz: 0,
-        manual_notch_enabled: false,
-        contour_enabled: false,
-      }).catch(() => null);
-      await ensureAudio();
-      state.rxEnabled = true;
-      initWorker();
-      setRxUi();
-      updatePill(elements["jtty-radio-config-state"], shouldTune ? `${JTTY_RADIO_MODE} ${formatKHz(tuneHz)} kHz` : `${JTTY_RADIO_MODE} ${band.label} ready`, "is-ok");
-      log(`Radio set for JTTY ${band.label}: ${JTTY_RADIO_MODE} simplex${shouldTune ? `, VFO A ${formatFrequencyDigits(tuneHz)} Hz` : ", dial unchanged"}`);
+      result = await post("/api/v1/cat", { command, expect_reply: true });
     } catch (error) {
-      updatePill(elements["jtty-radio-config-state"], "Radio failed", "is-bad");
-      log(`Radio configuration failed: ${error.message}`, "bad");
-      showToast(error.message, true);
-    } finally {
-      state.configuring = false;
+      throw new Error(`The radio did not answer ${command} (${error.message})`);
+    }
+    const text = String(result?.response || "").trim();
+    const reply = pattern.exec(text);
+    if (!reply) throw new Error(`Unexpected CAT reply to ${command} ${text || "(none)"}`);
+    return reply[1];
+  }
+
+  const queryVfoAHz = async () => Number(await catQuery("FA;", /^FA(\d{9});$/));
+
+  // How the radio stands now, from its own CAT replies. The ESP32 does not
+  // wait for the radio to confirm a setting and polls its state about once a
+  // second, so /api/v1/state can still show what was true before a command.
+  async function readSplitState() {
+    const rxVfo = await catQuery("VS;", /^VS([01]);$/);
+    const split = await catQuery("ST;", /^ST([01]);$/);
+    const vfoAHz = await queryVfoAHz();
+    const vfoBHz = Number(await catQuery("FB;", /^FB(\d{9});$/));
+    const modeA = await catQuery("MD0;", /^MD0([0-9A-F]);$/);
+    const modeB = await catQuery("MD1;", /^MD1([0-9A-F]);$/);
+    return { rxVfo, split, vfoAHz, vfoBHz, modeA, modeB, at: Date.now() };
+  }
+
+  // What keeps this radio state from being keyed for JTTY, or "". VFO B being
+  // off its frequency is not in here: that is this page's own setting.
+  function splitObstacle(radio) {
+    if (!radio) return "The radio state is unknown";
+    // MD0 and MD1 are VFO A and VFO B only while VFO A is the selected one.
+    if (radio.rxVfo !== "0") return "VFO B is selected";
+    if (radio.modeA !== CAT_MODE_DATA_U) return `VFO A is in ${CAT_MODE_NAMES[radio.modeA] || "another mode"}, not ${JTTY_RADIO_MODE}`;
+    if (radio.modeB !== CAT_MODE_DATA_U) return `VFO B is in ${CAT_MODE_NAMES[radio.modeB] || "another mode"}, not ${JTTY_RADIO_MODE}`;
+    if (radio.split !== "1") return "Split is off";
+    return "";
+  }
+
+  function splitMismatch(radio, dialHz, vfoBHz) {
+    const obstacle = splitObstacle(radio);
+    if (obstacle) return obstacle;
+    if (Math.abs(radio.vfoAHz - dialHz) > VFO_MATCH_HZ) return `VFO A is on ${formatKHz(radio.vfoAHz)} kHz, not on ${formatKHz(dialHz)} kHz`;
+    if (Math.abs(radio.vfoBHz - vfoBHz) > VFO_MATCH_HZ) return `VFO B is on ${formatKHz(radio.vfoBHz)} kHz, not on ${formatKHz(vfoBHz)} kHz`;
+    return "";
+  }
+
+  // The radio has been found set for JTTY, with VFO B where this TX Hz needs it.
+  function splitConfirmed(dialHz, txHz, vfoBHz) {
+    state.splitReady = true;
+    state.dialHz = dialHz;
+    state.txVfoHz = vfoBHz;
+    updateFrequencyUi();
+    updatePill(elements["jtty-radio-config-state"],
+      `${JTTY_RADIO_MODE} split A→B · dial ${formatKHz(dialHz)} kHz · TX ${txHz} Hz → VFO B ${formatKHz(vfoBHz)} kHz`, "is-ok");
+  }
+
+  function splitLost(reason) {
+    state.splitReady = false;
+    updateFrequencyUi();
+    updatePill(elements["jtty-radio-config-state"], reason, "is-bad");
+  }
+
+  async function setVfoB(hz) {
+    try {
+      await post("/api/v1/radio/frequency", { frequency_hz: hz, vfo: "B" });
+    } catch (error) {
+      throw new Error(`VFO B could not be set (${error.message})`);
     }
   }
 
-  // The band button left the radio in DATA-U simplex on VFO A. Why it must
-  // not be keyed as it is now, or "" when nothing speaks against it.
+  // VFO B follows TX Hz once it rests: a drag over the waterfall moves it many
+  // times a second.
+  function scheduleTxVfo() {
+    if (!state.splitReady) return;
+    clearTimeout(state.txVfoTimer);
+    state.txVfoTimer = setTimeout(() => {
+      state.txVfoTimer = 0;
+      void followTxVfo();
+    }, TX_VFO_SETTLE_MS);
+  }
+
+  // Puts VFO B where TX Hz and the dial want it. The dial is asked of the
+  // radio: the one from the state poll may be a second old.
+  function followTxVfo() {
+    return queueRadio(async () => {
+      // A transmission has made sure of its own VFO B and must not be moved
+      // while it lasts; transmitJtty() comes back here when it is over.
+      if (!state.splitReady || state.txBusy) return false;
+      try {
+        const dialHz = await queryVfoAHz();
+        const txHz = state.txHz;
+        const vfoBHz = txVfoBHz(txHz, dialHz);
+        if (vfoBHz !== state.txVfoHz) await setVfoB(vfoBHz);
+        splitConfirmed(dialHz, txHz, vfoBHz);
+        return true;
+      } catch (error) {
+        log(`VFO B did not follow TX Hz: ${error.message}`, "warn");
+        return false;
+      }
+    });
+  }
+
+  // Before every transmission, on fresh CAT replies. VFO B is moved when it is
+  // not where this TX Hz needs it (the dial was turned, an update was still on
+  // its way): its frequency is this page's own setting. Anything else that is
+  // off was changed on the radio or by another page: that is reported, not
+  // undone.
+  function prepareSplitForTx(txHz) {
+    return queueRadio(async () => {
+      let moves = 0;
+      // TX Hz was moved a moment ago (a click on a station, then the macro key)
+      // and VFO B has not followed yet: send it on its way first, and look once.
+      const expected = txVfoBHz(txHz);
+      if (state.splitReady && Number.isFinite(expected) && expected !== state.txVfoHz) {
+        await setVfoB(expected);
+        moves = 1;
+      }
+      let radio = await readSplitState();
+      for (; ; moves += 1) {
+        const obstacle = splitObstacle(radio);
+        if (obstacle) {
+          splitLost(`${obstacle}: select the JTTY band again`);
+          throw new Error(`${obstacle}: select the JTTY band again`);
+        }
+        const vfoBHz = txVfoBHz(txHz, radio.vfoAHz);
+        if (Math.abs(radio.vfoBHz - vfoBHz) <= VFO_MATCH_HZ) {
+          splitConfirmed(radio.vfoAHz, txHz, radio.vfoBHz);
+          return { dialHz: radio.vfoAHz, vfoBHz: radio.vfoBHz, at: radio.at };
+        }
+        if (moves >= 2) throw new Error(`VFO B stays on ${formatKHz(radio.vfoBHz)} kHz instead of ${formatKHz(vfoBHz)} kHz`);
+        await setVfoB(vfoBHz);
+        radio = await readSplitState();
+      }
+    });
+  }
+
+  // Receive-only preparation: nothing here keys the radio. The modes come
+  // first because the FT-710 can move its dial when it leaves CW.
+  async function applyJttySplit(dialHz, vfoBHz) {
+    await post("/api/v1/radio/vfo/split", { mode: "OFF" });
+    await post("/api/v1/radio/vfo/select", { vfo: "A" });
+    await post("/api/v1/radio/mode", { mode: JTTY_RADIO_MODE, vfo: "A" });
+    await post("/api/v1/radio/mode", { mode: JTTY_RADIO_MODE, vfo: "B" });
+    await post("/api/v1/radio/frequency", { frequency_hz: dialHz, vfo: "A" });
+    await post("/api/v1/radio/frequency", { frequency_hz: vfoBHz, vfo: "B" });
+    await post("/api/v1/radio/vfo/select", { vfo: "A" });
+    await post("/api/v1/radio/vfo/split", { mode: "A_TO_B" });
+  }
+
+  // Band button and Tune: DATA-U on both VFOs, VFO A on the dial, VFO B on the
+  // transmit frequency, split A→B, wide data filter; then the audio.
+  function configureRadioForJtty(options = {}) {
+    const band = JTTY_BANDS.find((item) => item.label === state.activeBand);
+    if (!band) return Promise.resolve(false);
+    const generation = ++state.configGeneration;
+    const tuneHz = Math.round(Number(options.tuneHz));
+    const shouldTune = Number.isFinite(tuneHz) && tuneHz > 0;
+    state.configuring = true;
+    updatePill(elements["jtty-radio-config-state"], "Configuring", "is-warn");
+    return queueRadio(async () => {
+      // A later band or dial request has taken over: that one sets the radio.
+      if (generation !== state.configGeneration) return false;
+      state.splitReady = false;
+      updateFrequencyUi();
+      updatePill(elements["jtty-radio-config-state"], "Configuring", "is-warn");
+      try {
+        const radioState = await api("/api/v1/state");
+        state.radio = radioState || state.radio;
+        if (radioState?.radio_power !== "ON") throw new Error("Radio must be ON before selecting a JTTY band");
+        const dialHz = shouldTune ? tuneHz : await queryVfoAHz();
+        const txHz = state.txHz;
+        const vfoBHz = txVfoBHz(txHz, dialHz);
+        // The CAT setters are not confirmed: look at what the radio says, and
+        // send the setup once more if it does not say what was asked for.
+        let mismatch = "";
+        for (let pass = 0; pass < 2; pass += 1) {
+          await applyJttySplit(dialHz, vfoBHz);
+          state.dialHz = dialHz;
+          state.dialSetAt = Date.now();
+          updateFrequencyUi();
+          mismatch = splitMismatch(await readSplitState(), dialHz, vfoBHz);
+          if (!mismatch) break;
+        }
+        if (mismatch) throw new Error(`The radio did not take the JTTY setup: ${mismatch}`);
+        if (generation !== state.configGeneration) return false;   // the next request does the rest
+        await post("/api/v1/radio/rf-sql-vr", { value: "RF" }).catch(() => null);
+        await post("/api/v1/radio/dnr", { enabled: false }).catch(() => null);
+        await post("/api/v1/radio/noise-blanker", { enabled: false }).catch(() => null);
+        await post("/api/v1/radio/auto-notch", { enabled: false }).catch(() => null);
+        await post("/api/v1/radio/filter", {
+          width_code: JTTY_FILTER_WIDTH_CODE,
+          shift_hz: 0,
+          manual_notch_enabled: false,
+          contour_enabled: false,
+        }).catch(() => null);
+        await ensureAudio();
+        state.rxEnabled = true;
+        initWorker();
+        setRxUi();
+        state.dialSetAt = Date.now();
+        splitConfirmed(dialHz, txHz, vfoBHz);
+        log(`Radio set for JTTY ${band.label}: ${JTTY_RADIO_MODE} split A→B, VFO A ${formatFrequencyDigits(dialHz)} Hz, VFO B ${formatFrequencyDigits(vfoBHz)} Hz (TX ${txHz} Hz)`);
+        if (state.txHz !== txHz) scheduleTxVfo();   // TX Hz was moved meanwhile
+        return true;
+      } catch (error) {
+        updatePill(elements["jtty-radio-config-state"], "Radio failed", "is-bad");
+        log(`Radio configuration failed: ${error.message}`, "bad");
+        showToast(error.message, true);
+        return false;
+      } finally {
+        if (generation === state.configGeneration) state.configuring = false;
+      }
+    });
+  }
+
+  // Is there a radio to key at all? From the ESP32's state poll, in one
+  // request; how VFOs, modes and split stand is asked of the radio itself
+  // (prepareSplitForTx).
   function radioNotReadyForTx() {
     const radio = state.radio;
     if (!radio) return "Radio state is unknown: check the connection to the ESP32";
     if (radio.radio_power && radio.radio_power !== "ON") return "Radio is not on";
-    if (radio.mode && radio.mode !== JTTY_RADIO_MODE) return `Radio is in ${radio.mode}, not ${JTTY_RADIO_MODE}: select the JTTY band again`;
-    if (radio.split_enabled) return "Split is on: select the JTTY band again";
-    if (radio.active_vfo && radio.active_vfo !== "A") return "VFO B is active: select the JTTY band again";
     return "";
   }
 
@@ -1558,9 +1794,13 @@
       state.radio = status;
       const mode = status?.mode || status?.operating_mode || "--";
       const freq = Number(status?.vfo_a_hz || status?.frequency_hz || status?.active_vfo_hz);
-      if (Number.isFinite(freq)) {
+      // Right after this page has set the dial the poll still shows the old one.
+      const settled = Date.now() - state.dialSetAt >= POLLED_DIAL_HOLD_MS;
+      if (Number.isFinite(freq) && settled) {
+        const turned = freq !== state.dialHz;
         state.dialHz = freq;
         updateFrequencyUi();
+        if (turned) scheduleTxVfo();   // the dial was turned: VFO B goes with it
       }
       updatePill(elements["jtty-radio-state"], Number.isFinite(freq) ? `${formatKHz(freq)} kHz ${mode}` : mode, "is-ok");
     } catch {
@@ -2057,6 +2297,7 @@
       DEFAULT_AUDIO_HZ,
       DEFAULT_TOLERANCE_HZ,
       DEFAULT_TX_LEVEL_DBFS,
+      TX_AUDIO_HZ,
       JTTY_RADIO_MODE,
       JTTY_FILTER_WIDTH_CODE,
       MAX_STAGED_BYTES,

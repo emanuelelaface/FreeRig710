@@ -16,7 +16,7 @@
 //     { type: "frame", frame }                  every accepted frame (diagnostics)
 //     { type: "stats", seconds, load, ... }     about once per second of audio
 //     { type: "error", message }
-const ASSET_VERSION = "1.0-jtty3";
+const ASSET_VERSION = "1.0-jtty4";
 importScripts(`jtty-codec.js?v=${ASSET_VERSION}`, `jtty-rx.js?v=${ASSET_VERSION}`);
 
 const { Receiver, FS } = self.FT710_JTTY_RX;

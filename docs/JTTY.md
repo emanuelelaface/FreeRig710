@@ -23,7 +23,7 @@ A frame carries a callsign with a standard phrase (`CQ K1ABC CQ`, `K1ABC TU`, `T
 
 ## Radio setup
 
-No band is selected when the page opens. Selecting a band configures the FT-710 for **DATA-U simplex on VFO A** with the wide data filter, tunes the dial to the band's JTTY frequency, claims the audio WebSocket and starts decoding. DNR, the noise blanker, the auto notch and the contour are switched off, as for the other digital consoles.
+No band is selected when the page opens, and nothing is sent to the radio until one is. Selecting a band configures the FT-710 for **DATA-U in split A→B** with the wide data filter: VFO A receives on the band's JTTY dial frequency, VFO B is the transmit VFO (see [Split operation](#split-operation)). The page then claims the audio WebSocket and starts decoding. DNR, the noise blanker, the auto notch and the contour are switched off, as for the other digital consoles.
 
 Dial frequencies (USB), as suggested by WSJT-X 3.3.0-beta13:
 
@@ -35,9 +35,32 @@ Dial frequencies (USB), as suggested by WSJT-X 3.3.0-beta13:
 | 30 m | 10140 | 10 m | 28090 |
 | 20 m | 14090 | 6 m | 50160 |
 
-Use the **Dial MHz** field and **Tune** to go where the activity is; **Preset** returns to the table value.
+Use the **Dial MHz** field and **Tune** to go where the activity is; **Preset** returns to the table value. Both repeat the whole setup on the new dial.
 
-**RX Hz** (200 to 2900 Hz) and **TX Hz** (300 to 2800 Hz) are audio frequencies of the lowest tone; the RF frequency is the dial plus that value. With **Lock** on, TX follows RX. The waterfall shows 200 to 3000 Hz with the receive (green) and transmit (red) passbands.
+**RX Hz** and **TX Hz** (200 to 2900 Hz) say where the lowest tone is above the dial: the RF frequency is the dial plus that value. With **Lock** on, TX follows RX. The waterfall shows 200 to 3000 Hz with the receive (green) and transmit (red) passbands.
+
+### Split operation
+
+The console works the radio in split, as the FT8 and JS8 consoles do and as WSJT-X does with its *Rig* split setting. The transmit audio never moves: the lowest tone of every transmission is at 1500 Hz, and VFO B is set to `dial + TX Hz − 1500 Hz`, so that the tone goes out at `dial + TX Hz`. With TX Hz at 2210 Hz on a dial of 14090.000 kHz, VFO B is on 14090.710 kHz and the lowest tone on 14092.210 kHz.
+
+- TX Hz can be anywhere RX Hz can be, also near the edges of the passband.
+- The audio harmonics of the tones start at 3 kHz, at the edge of the transmit filter or beyond it.
+- The **TX level** found once holds for every TX Hz.
+
+The price is at the band edges: with a dial closer than 1.3 kHz to the lower edge of a band and a TX Hz below 1500 Hz, VFO B can lie outside the band although the signal itself would be inside, and the radio then does not transmit. The dial frequencies of the table are far from that.
+
+VFO B follows TX Hz a quarter of a second after it stops moving, and it follows the dial, also when the dial is turned on the radio. **TX VFO B** under the waterfall and the line under the controls show where it is; `--` means that the radio has not been set up, or that a transmission found it changed (see below).
+
+The ESP32 does not wait for the radio to confirm a setting, and its state poll is about a second behind. The page therefore asks the radio itself (`VS`, `ST`, `FA`, `FB`, `MD0` and `MD1` queries through `/api/v1/cat`):
+
+- after a band setup: if the radio does not answer what was asked for, the setup is sent once more, and the band is reported as failed if that does not help;
+- before every transmission, while the audio is uploaded to the ESP32. The radio is keyed only if it receives on VFO A, split is on and both VFOs are in DATA-U. If VFO B is not where TX Hz needs it (the dial was turned a moment ago, VFO B was moved on the radio), it is put there and the radio is asked again.
+
+Anything else that is off — split switched off, another mode, VFO B selected — was changed on the radio or from another page. The transmission is then refused with the reason, the text stays in the Tx box, and the page does not undo the change by itself: select the band again, or press **Tune** to repeat the setup on the dial shown in **Dial MHz**.
+
+The page sends nothing to the radio while it transmits. A TX Hz moved during a transmission is for the next one; VFO B follows when the transmission is over.
+
+The radio stays in split when you leave the page, as after FT8 or JS8: switch split off on the main page or on the radio before you transmit in another mode by hand.
 
 The page uses the shared station settings (call, grid, ESP32 backend, Log destinations) from the main Settings dialog.
 
@@ -61,7 +84,7 @@ Type into the Tx box and press **Enter** (or **Send**). The frame counter shows 
 - A text longer than one message (80 characters, 16 frames) is sent as several messages back to back in one transmission, split between words. Shift+Enter starts a new message at that point.
 - One transmission is limited to 64 frames (121 s), the size of the ESP32 staged buffer and of its TX lease.
 - **Halt TX** or **Esc** stops a transmission. Ctrl+Up/Down recall earlier lines.
-- **TX level** is the peak level of the audio sent to the radio. JTTY is a constant-envelope, 100 % duty-cycle signal: start with low RF power, keep ALC at or below its onset and check the signal on a dummy load first.
+- **TX level** is the peak level of the audio sent to the radio. JTTY is a constant-envelope, 100 % duty-cycle signal: start with low RF power, keep ALC at or below its onset and check the signal on a dummy load first. Because of the split the audio is the same for every TX Hz, so the setting does not have to be checked again after moving TX Hz.
 
 Unlike WSJT-X 3.3, the console does not transmit while you type: the ESP32 plays a staged waveform, so a transmission is complete before it starts and no filler frames are sent. The receiving side sees no difference.
 
@@ -97,7 +120,7 @@ In the Chat set, **MyCall: prefix** puts `MYCALL: ` in front of a text that does
 
 ## Logging
 
-The **Log QSO** panel works like the one of the other consoles and submits through the ESP32 to the enabled shared Log destinations. A JTTY contact is logged the way WSJT-X logs it, as ADIF `MODE=MFSK` with `SUBMODE=JTTY`; GridTracker receives mode `JTTY`. Frequencies are those of the lowest tone (dial plus audio frequency). The exchange sent and the text of the **Rcvd** field go into the comment (`SENT 001 RCVD 012`), because the shared log record has no contest fields.
+The **Log QSO** panel works like the one of the other consoles and submits through the ESP32 to the enabled shared Log destinations. A JTTY contact is logged the way WSJT-X logs it, as ADIF `MODE=MFSK` with `SUBMODE=JTTY`; GridTracker receives mode `JTTY`. Frequencies are those of the lowest tone (dial plus TX Hz, dial plus RX Hz). The exchange sent and the text of the **Rcvd** field go into the comment (`SENT 001 RCVD 012`), because the shared log record has no contest fields.
 
 The firmware must know the mode: build and flash the firmware of this source tree (`components/web_api/control_api.c`). An older firmware answers `frequency/mode cannot be mapped to QRZ ADIF`, and the console says so. Everything else on the page works with the older firmware.
 
@@ -120,7 +143,7 @@ Tests:
 ```sh
 node tests/test_jtty_codec.js   # reference frames and encoder vector of WSJT-X, text packing, macros, modulator
 node tests/test_jtty_modem.js   # transmit audio through noise into the receiver
-node tests/test_jtty_page.js    # page contract, frequencies, macros, transmit planning, logging
+node tests/test_jtty_page.js    # page contract, frequencies, macros, transmit planning, logging, split A→B on a simulated radio
 ```
 
 The Windows `tools/serve_gui.exe` bundles the frontend; rebuild it with `tools/build_windows_webserver.bat` to include this console.
