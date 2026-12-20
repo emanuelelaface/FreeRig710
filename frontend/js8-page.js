@@ -446,7 +446,7 @@ function populateBandControls() {
   if (bandButtons) {
     bandButtons.innerHTML = JS8_BANDS.map(
       (band) =>
-        `<button type="button" class="js8-chip${band.label === state.activeBand ? " is-active" : ""}" data-band="${band.label}">${band.label}</button>`
+        `<button type="button" class="js8-chip${band.label === state.activeBand ? " is-active" : ""}" data-band="${band.label}">${band.label.replace("m", "")}</button>`
     ).join("");
     bandButtons.addEventListener("click", (event) => {
       const button = event.target.closest("[data-band]");
@@ -960,15 +960,15 @@ async function submitQrzLog(event) {
 
 async function loadCodec() {
   try {
-    updatePill(elements["js8-codec-state"], "Codec loading", "is-warn");
+    updatePill(elements["js8-codec-state"], "CODEC LOADING", "is-warn");
     state.codec = await js8Init();
     recreateDecoder();
     state.codecReady = true;
-    updatePill(elements["js8-codec-state"], "Codec ready", "is-ok");
+    updatePill(elements["js8-codec-state"], "CODEC READY", "is-ok");
     updateTxUi();
     log("JS8 WASM codec ready");
   } catch (error) {
-    updatePill(elements["js8-codec-state"], "Codec failed", "is-bad");
+    updatePill(elements["js8-codec-state"], "CODEC FAILED", "is-bad");
     updateTxUi();
     log(`JS8 codec failed: ${error.message}`, "bad");
   }
@@ -1039,7 +1039,7 @@ async function ensureAudio() {
   }
   state.audioStarting = true;
   claimAudioChannel();
-  updatePill(elements["js8-audio-state"], "Audio connecting", "is-warn");
+  updatePill(elements["js8-audio-state"], "AUDIO CONNECTING", "is-warn");
   try {
     await waitForAudioRelease();
     await new Promise((resolve, reject) => {
@@ -1060,7 +1060,7 @@ async function ensureAudio() {
         state.digitalStagedTx = false;
         state.socket = null;
         clearKeepalive();
-        updatePill(elements["js8-audio-state"], "Audio closed", "is-idle");
+        updatePill(elements["js8-audio-state"], "AUDIO OFF", "is-idle");
       };
       socket.onmessage = (event) => {
         const message = handleAudioMessage(event.data);
@@ -1074,7 +1074,7 @@ async function ensureAudio() {
     state.audioReady = false;
     state.audioReadyMessage = false;
     state.digitalStagedTx = false;
-    updatePill(elements["js8-audio-state"], "Audio failed", "is-bad");
+    updatePill(elements["js8-audio-state"], "AUDIO FAILED", "is-bad");
     log(`Audio start failed: ${error.message}`, "bad");
     throw error;
   } finally {
@@ -1095,7 +1095,7 @@ function closeAudio(updateStatus = true) {
   state.audioReadyMessage = false;
   state.digitalStagedTx = false;
   clearKeepalive();
-  if (updateStatus) updatePill(elements["js8-audio-state"], "Audio closed", "is-idle");
+  if (updateStatus) updatePill(elements["js8-audio-state"], "AUDIO OFF", "is-idle");
 }
 
 function handleAudioMessage(data) {
@@ -1117,7 +1117,7 @@ function handleAudioMessage(data) {
     state.digitalStagedTx = Boolean(message.digital_staged_tx);
     state.audioReady = true;
     state.audioReadyMessage = true;
-    updatePill(elements["js8-audio-state"], `Audio ${state.rxRate} Hz`, "is-ok");
+    updatePill(elements["js8-audio-state"], `AUDIO RX ${state.rxRate / 1000}K`, "is-ok");
   } else if (message.type === "digital_waveform_error" || (message.type === "digital_waveform_begin" && message.ok === false) || (message.type === "digital_tx_play" && message.ok === false) || message.type === "tx_abort") {
     log(`Audio ${message.type}: ${message.error || message.reason || JSON.stringify(message)}`, "bad");
   } else if (message.type === "error" || message.type === "warning") {
@@ -1317,7 +1317,7 @@ function tick() {
   const now = new Date();
   if (elements["js8-utc"]) elements["js8-utc"].textContent = `${formatUtc(now)} UTC`;
   if (elements["js8-qrz-utc"]) elements["js8-qrz-utc"].textContent = `${qrzUtcText()} UTC`;
-  if (elements["js8-clock-state"]) updatePill(elements["js8-clock-state"], "UTC live", "is-ok");
+  if (elements["js8-clock-state"]) updatePill(elements["js8-clock-state"], "UTC LIVE", "is-ok");
   const info = submodeInfo();
   const slotMs = info.slotSeconds * 1000;
   const slotIndex = Math.floor(Date.now() / slotMs);
@@ -1590,7 +1590,7 @@ function renderHeard() {
     .join("");
   body.innerHTML =
     rows ||
-    `<tr><td colspan="7" class="js8-empty-row">No JS8 decodes yet.</td></tr>`;
+    `<tr class="js8-empty-row"><td colspan="7">No JS8 decodes yet.</td></tr>`;
 }
 
 function renderChat() {
@@ -2013,7 +2013,7 @@ function updateTxUi() {
 
 function updateRxUi() {
   if (elements["js8-enabled"]) elements["js8-enabled"].checked = state.rxEnabled;
-  updatePill(elements["js8-rx-state"], state.rxEnabled ? "Monitor on" : "Monitor off", state.rxEnabled ? "is-ok" : "is-idle");
+  updatePill(elements["js8-rx-state"], state.rxEnabled ? "RX ON" : "RX OFF", state.rxEnabled ? "is-ok" : "is-idle");
 }
 
 async function configureRadioForJs8() {
@@ -2102,7 +2102,7 @@ async function pollRadioState() {
     renderQrzPreview();
   } catch {
     state.radio = null;
-    updatePill(elements["js8-radio-state"], "Radio offline", "is-warn");
+    updatePill(elements["js8-radio-state"], "RADIO OFFLINE", "is-warn");
     updateRfGainUiFromRadio(null);
     renderQrzPreview();
   }
@@ -2347,9 +2347,9 @@ async function init() {
   renderChat();
   updateRxUi();
   updateTxUi();
-  updatePill(elements["js8-codec-state"], "Codec loading", "is-warn");
-  updatePill(elements["js8-audio-state"], "Audio idle", "is-idle");
-  updatePill(elements["js8-radio-state"], "Radio checking", "is-warn");
+  updatePill(elements["js8-codec-state"], "CODEC LOADING", "is-warn");
+  updatePill(elements["js8-audio-state"], "AUDIO OFF", "is-idle");
+  updatePill(elements["js8-radio-state"], "RADIO --", "is-warn");
   await Promise.allSettled([loadStationIdentity(), loadCodec(), pollRadioState()]);
   setInterval(tick, 250);
   setInterval(pollRadioState, 2500);

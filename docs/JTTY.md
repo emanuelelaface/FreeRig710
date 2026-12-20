@@ -106,6 +106,7 @@ The firmware must know the mode: build and flash the firmware of this source tre
 | File | Role |
 |---|---|
 | `frontend/jtty.html`, `jtty-page.js`, `jtty-page.css` | the console |
+| `frontend/console-common.css` | the look it shares with the JS8 and RTTY consoles |
 | `frontend/jtty-codec.js` | source codec, CRC-12, convolutional encoder, automatic text packing, macros, GFSK modulator |
 | `frontend/jtty-rx.js` | streaming multi-signal receiver |
 | `frontend/jtty-worker.js` | runs the receiver off the UI thread |

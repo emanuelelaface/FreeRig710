@@ -12,7 +12,7 @@
     || (typeof globalThis !== "undefined" ? globalThis.FT710_JTTY_CODEC : null);
   if (!codec) throw new Error("jtty-page.js needs jtty-codec.js loaded first");
 
-  const ASSET_VERSION = "1.0-jtty2";
+  const ASSET_VERSION = "1.0-jtty3";
   const SAMPLE_RATE = 48000;
   const DF_LOW = 200;
   const DF_HIGH = 3000;
@@ -668,7 +668,7 @@
 
   function renderWaterfallAxis() {
     const range = currentWaterfallRange();
-    if (elements["jtty-waterfall-range"]) elements["jtty-waterfall-range"].textContent = `Waterfall ${range.span} Hz · ${range.low}-${range.high}`;
+    if (elements["jtty-waterfall-range"]) elements["jtty-waterfall-range"].textContent = `Waterfall · ${range.low}–${range.high} Hz`;
     const axis = elements["jtty-axis-top"];
     if (!axis) return;
     const ticks = 7;
@@ -1093,7 +1093,7 @@
     }
     state.audioStarting = true;
     claimAudioChannel();
-    updatePill(elements["jtty-audio-state"], "Audio connecting", "is-warn");
+    updatePill(elements["jtty-audio-state"], "AUDIO CONNECTING", "is-warn");
     try {
       await waitForAudioRelease();
       await new Promise((resolve, reject) => {
@@ -1113,7 +1113,7 @@
           state.audioReadyMessage = false;
           state.digitalStagedTx = false;
           rejectWaiters("audio websocket closed");
-          updatePill(elements["jtty-audio-state"], "Audio closed", "is-idle");
+          updatePill(elements["jtty-audio-state"], "AUDIO OFF", "is-idle");
         };
         socket.onmessage = (event) => {
           const message = handleAudioMessage(event.data);
@@ -1127,7 +1127,7 @@
       state.audioReady = false;
       state.audioReadyMessage = false;
       state.digitalStagedTx = false;
-      updatePill(elements["jtty-audio-state"], "Audio failed", "is-bad");
+      updatePill(elements["jtty-audio-state"], "AUDIO FAILED", "is-bad");
       log(`Audio start failed: ${error.message}`, "bad");
       throw error;
     } finally {
@@ -1144,7 +1144,7 @@
     state.audioReadyMessage = false;
     state.digitalStagedTx = false;
     rejectWaiters("audio websocket closed");
-    if (updateStatus) updatePill(elements["jtty-audio-state"], "Audio closed", "is-idle");
+    if (updateStatus) updatePill(elements["jtty-audio-state"], "AUDIO OFF", "is-idle");
   }
 
   function handleAudioMessage(data) {
@@ -1166,7 +1166,7 @@
       state.digitalStagedTx = Boolean(message.digital_staged_tx);
       state.audioReady = true;
       state.audioReadyMessage = true;
-      updatePill(elements["jtty-audio-state"], `Audio ${state.rxRate} Hz`, "is-ok");
+      updatePill(elements["jtty-audio-state"], `AUDIO RX ${state.rxRate / 1000}K`, "is-ok");
     } else if (message.type === "digital_tx_state") {
       updatePill(elements["jtty-tx-state"], String(message.state || "TX"), "is-bad");
     } else if (message.type === "digital_waveform_error" || (message.type === "digital_tx_play" && message.ok === false) || message.type === "tx_abort") {
@@ -1565,7 +1565,7 @@
       updatePill(elements["jtty-radio-state"], Number.isFinite(freq) ? `${formatKHz(freq)} kHz ${mode}` : mode, "is-ok");
     } catch {
       state.radio = null;
-      updatePill(elements["jtty-radio-state"], "Radio offline", "is-warn");
+      updatePill(elements["jtty-radio-state"], "RADIO OFFLINE", "is-warn");
     }
   }
 
@@ -2021,7 +2021,7 @@
 
   function tick() {
     if (elements["jtty-utc"]) elements["jtty-utc"].textContent = `${formatUtc()} UTC`;
-    updatePill(elements["jtty-clock-state"], "UTC live", "is-ok");
+    updatePill(elements["jtty-clock-state"], "UTC LIVE", "is-ok");
     renderLogPreview();
     tick.count = (tick.count || 0) + 1;
     if (tick.count % 8 === 0) renderCallLabels();

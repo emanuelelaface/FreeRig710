@@ -1,0 +1,459 @@
+/* FreeRig710 — shared look of the JS8, RTTY and JTTY operating consoles.
+ *
+ * The three pages are built from the same parts (header and status pills,
+ * waterfall block, band row, control cells, two panels, log, diagnostics) under
+ * their own class prefix. Every part they have in common is styled here, once,
+ * so that the pages cannot drift apart again.
+ *
+ * The FT8 console is the reference: the sizes, radii, fonts and colours below
+ * are the ones ft8-page.css arrives at for the same parts (its 6.5.17
+ * typography scale and the 1.0 control cells). When that page changes, change
+ * the matching value here.
+ *
+ * Load order in a page: styles.css, this file, then <mode>-page.css with what
+ * belongs to that mode alone (cursors, column counts, chat, macros).
+ */
+
+/* ---- Scale ---------------------------------------------------------------- */
+.js8-page-body,
+.rtty-page-body,
+.jtty-page-body {
+  --console-font-micro: .58rem;
+  --console-font-small: .64rem;
+  --console-font-control: .70rem;
+  --console-font-emphasis: .72rem;
+  --console-control-height: 31px;
+  --console-small-control-height: 27px;
+  --console-cell-height: 48px;
+  --console-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --console-on: #58d36b;
+  --console-on-bg: rgba(88,211,107,.22);
+  --console-on-text: #caffd2;
+  --console-go: #4f9c69;
+  --console-go-text: #c8ffd7;
+  --console-stop: #8f3b48;
+  --console-stop-text: #ffc1c8;
+  --console-surface: #070b10;
+  background: #080c11;
+}
+
+/* ---- Controls: one type scale instead of the 16 px of the main page -------- */
+.js8-page-body button,
+.rtty-page-body button,
+.jtty-page-body button { min-height:var(--console-control-height); padding:0 .62rem; border-radius:7px; font-size:var(--console-font-control); font-weight:800; line-height:1.05; }
+.js8-page-body button.small,
+.rtty-page-body button.small,
+.jtty-page-body button.small { min-height:var(--console-small-control-height); padding:0 .52rem; font-size:var(--console-font-small); line-height:1; }
+.js8-page-body input:where(:not([type="range"],[type="checkbox"],[type="color"],[type="file"])),
+.rtty-page-body input:where(:not([type="range"],[type="checkbox"],[type="color"],[type="file"])),
+.jtty-page-body input:where(:not([type="range"],[type="checkbox"],[type="color"],[type="file"])),
+.js8-page-body select,
+.rtty-page-body select,
+.jtty-page-body select { padding:.28rem .46rem; border-radius:7px; font-size:var(--console-font-control); line-height:1.15; }
+.js8-page-body input[type="checkbox"],
+.rtty-page-body input[type="checkbox"],
+.jtty-page-body input[type="checkbox"] { accent-color:var(--accent); }
+.js8-page-body .help,
+.rtty-page-body .help,
+.jtty-page-body .help { font-size:var(--console-font-small); line-height:1.35; }
+.js8-page-body .status-list,
+.rtty-page-body .status-list,
+.jtty-page-body .status-list { font-size:var(--console-font-control); line-height:1.3; }
+
+/* ---- Page frame and header ------------------------------------------------ */
+.js8-page-shell,
+.rtty-page-shell,
+.jtty-page-shell { width:min(1880px,calc(100% - 14px)); margin:0 auto; padding:7px 0 26px; }
+.js8-page-header,
+.rtty-page-header,
+.jtty-page-header { min-height:36px; display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:6px; padding:0 2px; }
+.js8-title-block,
+.rtty-title-block,
+.jtty-title-block { display:flex; align-items:baseline; gap:10px; min-width:0; }
+.js8-title-block .eyebrow,
+.rtty-title-block .eyebrow,
+.jtty-title-block .eyebrow { margin:0; font-size:.62rem; }
+.js8-title-block h1,
+.rtty-title-block h1,
+.jtty-title-block h1 { margin:0; font-size:1rem; letter-spacing:.02em; }
+.js8-header-status,
+.rtty-header-status,
+.jtty-header-status { display:flex; align-items:center; justify-content:flex-end; gap:5px; flex-wrap:wrap; }
+.js8-page-pill,
+.rtty-page-pill,
+.jtty-page-pill { display:inline-flex; min-height:24px; align-items:center; padding:2px 7px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:rgba(255,255,255,.025); font-size:.61rem; font-weight:850; letter-spacing:.05em; white-space:nowrap; }
+.js8-page-pill.is-ok,
+.rtty-page-pill.is-ok,
+.jtty-page-pill.is-ok { border-color:#397759; color:#aaf2c1; background:rgba(95,224,139,.09); }
+.js8-page-pill.is-warn,
+.rtty-page-pill.is-warn,
+.jtty-page-pill.is-warn { border-color:#8f763b; color:#ffe09a; background:rgba(255,200,87,.08); }
+.js8-page-pill.is-bad,
+.rtty-page-pill.is-bad,
+.jtty-page-pill.is-bad { border-color:#8f3b48; color:#ffc1c8; background:rgba(255,100,116,.12); }
+.js8-page-pill.is-idle,
+.rtty-page-pill.is-idle,
+.jtty-page-pill.is-idle { border-color:var(--line); color:var(--muted); background:rgba(255,255,255,.025); }
+.js8-back-button,
+.rtty-back-button,
+.jtty-back-button { min-height:26px; padding:.25rem .55rem; font-size:.67rem; }
+
+/* ---- Cards and their titles ----------------------------------------------- */
+.js8-waterfall-card,
+.rtty-waterfall-card,
+.jtty-waterfall-card,
+.js8-qrz-card,
+.rtty-log-card,
+.jtty-log-card { padding:7px; }
+.js8-control-strip,
+.rtty-control-strip,
+.jtty-control-strip,
+.js8-activity-card,
+.js8-qso-card,
+.rtty-terminal-card,
+.rtty-tx-card,
+.jtty-activity-card,
+.jtty-tx-card { padding:6px; }
+.js8-waterfall-card,
+.rtty-waterfall-card,
+.jtty-waterfall-card { margin-bottom:6px; }
+.js8-control-strip,
+.rtty-control-strip,
+.jtty-control-strip,
+.js8-qrz-card,
+.rtty-log-card,
+.jtty-log-card { margin-top:6px; }
+.js8-qrz-card,
+.rtty-log-card,
+.jtty-log-card { border-radius:10px; background:rgba(255,255,255,.018); }
+.js8-section-title,
+.rtty-section-title,
+.jtty-section-title { display:flex; align-items:center; justify-content:center; gap:10px; min-width:0; min-height:24px; margin-bottom:4px; position:relative; }
+.js8-section-title > strong,
+.rtty-section-title > strong,
+.jtty-section-title > strong { font-size:var(--console-font-emphasis); letter-spacing:.02em; }
+.js8-section-title > span:not(.js8-page-pill),
+.rtty-section-title > span:not(.rtty-page-pill),
+.jtty-section-title > span:not(.jtty-page-pill) { color:var(--muted); font:750 var(--console-font-small)/1.2 var(--console-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.js8-page-body .js8-section-title > button,
+.rtty-page-body .rtty-section-title > button,
+.jtty-page-body .jtty-section-title > button { position:absolute; right:0; top:0; min-height:23px; padding:.16rem .45rem; font-size:var(--console-font-small); line-height:1; }
+
+/* ---- Waterfall block ------------------------------------------------------ */
+.js8-waterfall-title,
+.rtty-waterfall-title,
+.jtty-waterfall-title { justify-content:space-between; min-height:0; margin-bottom:3px; }
+.js8-waterfall-title > strong,
+.rtty-waterfall-title > strong,
+.jtty-waterfall-title > strong { letter-spacing:.05em; text-transform:uppercase; }
+.js8-axis-top,
+.rtty-axis-top,
+.jtty-axis-top { position:relative; height:14px; margin:0 0 2px; color:var(--muted); font:750 .63rem/1 var(--console-mono); }
+.js8-axis-top span,
+.rtty-axis-top span,
+.jtty-axis-top span { position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-align:center; }
+.js8-axis-top span:first-child,
+.rtty-axis-top span:first-child,
+.jtty-axis-top span:first-child { transform:none; }
+.js8-axis-top span:last-child,
+.rtty-axis-top span:last-child,
+.jtty-axis-top span:last-child { transform:translateX(-100%); }
+.js8-waterfall-wrap,
+.rtty-waterfall-wrap,
+.jtty-waterfall-wrap { position:relative; height:clamp(118px,16vh,210px); margin-top:12px; overflow:hidden; border:1px solid var(--line); border-radius:5px; background:#02092c; cursor:crosshair; user-select:none; touch-action:none; }
+.js8-waterfall-wrap canvas,
+.rtty-waterfall-wrap canvas,
+.jtty-waterfall-wrap canvas { display:block; width:100%; height:100%; image-rendering:auto; pointer-events:none; }
+.js8-slot-strip,
+.rtty-strip,
+.jtty-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; margin-top:4px; }
+.js8-slot-strip > div,
+.rtty-strip > div,
+.jtty-strip > div { box-sizing:border-box; height:34px; min-height:34px; padding:3px 6px; overflow:hidden; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); }
+.js8-slot-strip > div > span,
+.rtty-strip > div > span,
+.jtty-strip > div > span { display:block; color:var(--muted); font-size:.56rem; font-weight:800; letter-spacing:.07em; text-transform:uppercase; }
+.js8-slot-strip > div > strong,
+.rtty-strip > div > strong,
+.jtty-strip > div > strong { display:block; min-width:0; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:800 .66rem/1.05 var(--console-mono); font-variant-numeric:tabular-nums; }
+
+/* ---- Band row and control cells ------------------------------------------- */
+.js8-native-band-select,
+.rtty-native-band-select,
+.jtty-native-band-select { position:absolute!important; width:1px!important; height:1px!important; overflow:hidden!important; clip:rect(0,0,0,0)!important; white-space:nowrap!important; }
+.js8-band-button-row,
+.rtty-band-button-row,
+.jtty-band-button-row { display:grid; grid-template-columns:repeat(10,minmax(42px,1fr)); gap:5px; }
+.js8-band-button-row button,
+.rtty-band-button-row button,
+.jtty-band-button-row button { min-height:var(--console-control-height); padding:0 .62rem; border-radius:7px; font:800 var(--console-font-emphasis)/1 var(--console-mono); }
+.js8-band-button-row button.is-active,
+.rtty-band-button-row button.is-active,
+.jtty-band-button-row button.is-active,
+.js8-band-button-row button.active,
+.rtty-band-button-row button.active,
+.jtty-band-button-row button.active { border-color:var(--console-on); background:var(--console-on-bg); color:var(--console-on-text); box-shadow:0 0 0 1px rgba(88,211,107,.18) inset; }
+.rtty-tune-row,
+.jtty-tune-row { display:grid; gap:6px; align-items:stretch; margin-top:6px; }
+.rtty-tune-row button,
+.jtty-tune-row button { min-height:var(--console-cell-height); padding:0 .75rem; }
+.js8-readouts,
+.rtty-readouts,
+.jtty-readouts { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:6px; align-items:stretch; margin-top:6px; }
+
+/* A cell: its label at the top, the value or control centred in what is left. */
+.js8-readout-box,
+.rtty-readout-box,
+.jtty-readout-box,
+.js8-qso-status > div,
+.js8-qrz-preview > div,
+.rtty-status-grid > div,
+.rtty-tx-status > div,
+.rtty-log-preview > div,
+.jtty-status-grid > div,
+.jtty-tx-status > div,
+.jtty-log-preview > div { box-sizing:border-box; display:flex; flex-direction:column; justify-content:flex-start; gap:2px; min-width:0; height:var(--console-cell-height); min-height:var(--console-cell-height); padding:5px 7px; overflow:hidden; border:1px solid var(--line); border-radius:7px; background:var(--panel-2); }
+.js8-readout-box > span,
+.rtty-readout-box > span,
+.jtty-readout-box > span,
+.js8-qso-status dt,
+.js8-qrz-preview dt,
+.rtty-status-grid dt,
+.rtty-tx-status dt,
+.rtty-log-preview dt,
+.jtty-status-grid dt,
+.jtty-tx-status dt,
+.jtty-log-preview dt { color:var(--muted); font-size:var(--console-font-micro); font-weight:850; line-height:1; letter-spacing:.06em; text-transform:uppercase; }
+.js8-readout-box > span:first-child,
+.rtty-readout-box > span:first-child,
+.jtty-readout-box > span:first-child,
+.js8-qso-status dt,
+.js8-qrz-preview dt,
+.rtty-status-grid dt,
+.rtty-tx-status dt,
+.rtty-log-preview dt,
+.jtty-status-grid dt,
+.jtty-tx-status dt,
+.jtty-log-preview dt { display:block; flex:0 0 auto; white-space:nowrap; }
+.js8-readout-box > strong,
+.rtty-readout-box > strong,
+.jtty-readout-box > strong,
+.js8-qso-status dd,
+.js8-qrz-preview dd,
+.rtty-status-grid dd,
+.rtty-tx-status dd,
+.rtty-log-preview dd,
+.jtty-status-grid dd,
+.jtty-tx-status dd,
+.jtty-log-preview dd { display:block; min-width:0; margin:auto 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; font:850 var(--console-font-control)/1.05 var(--console-mono); font-variant-numeric:tabular-nums; }
+.js8-control-cell strong,
+.rtty-control-cell strong,
+.jtty-control-cell strong { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:850 var(--console-font-control)/1.05 var(--console-mono); font-variant-numeric:tabular-nums; }
+.js8-control-cell > input,
+.rtty-control-cell > input,
+.jtty-control-cell > input,
+.js8-control-cell > select,
+.rtty-control-cell > select,
+.jtty-control-cell > select { margin:auto 0; }
+.js8-control-cell input:where(:not([type="range"],[type="checkbox"])),
+.rtty-control-cell input:where(:not([type="range"],[type="checkbox"])),
+.jtty-control-cell input:where(:not([type="range"],[type="checkbox"])) { min-height:24px; height:24px; font:850 var(--console-font-control)/1.15 var(--console-mono); font-variant-numeric:tabular-nums; }
+.js8-control-cell select,
+.rtty-control-cell select,
+.jtty-control-cell select { min-height:24px; height:24px; padding-top:0; padding-bottom:0; }
+.js8-control-cell input[type="range"],
+.rtty-control-cell input[type="range"],
+.jtty-control-cell input[type="range"] { min-height:18px; height:18px; }
+.js8-control-cell .js8-inline-input,
+.rtty-control-cell .rtty-inline-input,
+.jtty-control-cell .jtty-inline-input { flex:1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; min-height:0; margin:0; }
+.js8-control-cell .js8-switch-line,
+.rtty-control-cell .rtty-switch-line,
+.jtty-control-cell .jtty-switch-line { flex:1; display:flex; align-items:center; gap:8px; min-height:0; margin:0; padding:0; border:0; border-radius:0; background:transparent; }
+.js8-control-cell .js8-switch-line input,
+.rtty-control-cell .rtty-switch-line input,
+.jtty-control-cell .jtty-switch-line input { flex:0 0 auto; width:18px; height:18px; min-height:18px; }
+.js8-operating-note,
+.rtty-operating-note,
+.jtty-operating-note { margin:4px 2px 0; }
+
+/* ---- The two panels ------------------------------------------------------- */
+.js8-activity-layout,
+.rtty-operating-layout,
+.jtty-operating-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px; align-items:stretch; margin-top:6px; }
+.js8-activity-card,
+.js8-qso-card,
+.rtty-terminal-card,
+.rtty-tx-card,
+.jtty-activity-card,
+.jtty-tx-card { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.js8-table-wrap,
+.js8-chat-log,
+.rtty-terminal,
+.jtty-activity,
+.jtty-terminal { border:1px solid var(--line); border-radius:4px; background:var(--console-surface); }
+.js8-chat-entry p,
+.rtty-terminal,
+.jtty-activity,
+.jtty-terminal { color:#e8fff2; font:750 .84rem/1.42 var(--console-mono); }
+#rtty-message,
+#jtty-message { border:1px solid #34475b; border-radius:7px; background:#091018; color:var(--text); font:750 .84rem/1.35 var(--console-mono); overflow-wrap:anywhere; resize:vertical; }
+
+/* Form fields (station and log): small label over a monospace input. */
+.js8-qso-grid,
+.rtty-station-grid,
+.jtty-station-grid,
+.js8-qrz-grid,
+.rtty-log-form,
+.jtty-log-form { display:grid; gap:6px; }
+.js8-qso-grid label,
+.rtty-station-grid label,
+.jtty-station-grid label,
+.js8-qrz-grid label,
+.rtty-log-form label,
+.jtty-log-form label { display:grid; gap:3px; min-width:0; }
+.js8-qso-grid label > span,
+.rtty-station-grid label > span,
+.jtty-station-grid label > span,
+.js8-qrz-grid label > span,
+.rtty-log-form label > span,
+.jtty-log-form label > span { display:block; color:var(--muted); font-size:var(--console-font-micro); font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
+.js8-qso-grid input,
+.rtty-station-grid input,
+.jtty-station-grid input,
+.js8-qrz-grid input,
+.rtty-log-form input,
+.jtty-log-form input { min-height:30px; height:30px; border-color:var(--line); background:var(--console-surface); font:800 var(--console-font-control)/1.15 var(--console-mono); }
+.js8-qso-grid select,
+.rtty-station-grid select,
+.jtty-station-grid select { min-height:30px; height:30px; }
+.js8-qso-grid input[readonly],
+.rtty-station-grid input[readonly],
+.jtty-station-grid input[readonly] { color:var(--muted); cursor:default; }
+
+.js8-tx-actions,
+.rtty-tx-actions,
+.jtty-tx-actions { display:grid; grid-template-columns:var(--console-tx-columns,repeat(4,minmax(0,1fr))); gap:6px; margin-top:7px; }
+.js8-tx-actions button,
+.rtty-tx-actions button,
+.jtty-tx-actions button { padding:0 .58rem; font-size:var(--console-font-emphasis); }
+.js8-primary,
+.rtty-primary,
+.jtty-primary { border-color:var(--console-go)!important; color:var(--console-go-text)!important; }
+.js8-tx-actions button.danger,
+.rtty-tx-actions button.danger,
+.jtty-tx-actions button.danger { border-color:var(--console-stop); color:var(--console-stop-text); }
+.js8-qso-status,
+.js8-qrz-preview,
+.rtty-status-grid,
+.rtty-tx-status,
+.rtty-log-preview,
+.jtty-status-grid,
+.jtty-tx-status,
+.jtty-log-preview { display:grid; gap:4px; margin:7px 0 0; }
+
+/* ---- Log ------------------------------------------------------------------ */
+.js8-qrz-preview,
+.rtty-log-preview,
+.jtty-log-preview { grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,1.5fr); margin:0 0 7px; }
+.js8-qrz-grid,
+.rtty-log-form,
+.jtty-log-form { grid-template-columns:minmax(105px,.7fr) minmax(86px,.5fr) minmax(78px,.45fr) minmax(78px,.45fr) minmax(220px,1.4fr) minmax(128px,.65fr); align-items:end; }
+.js8-qrz-grid button,
+.rtty-log-form button,
+.jtty-log-form button { min-height:30px; }
+.js8-qrz-result,
+.rtty-log-result,
+.jtty-log-result { margin:6px 2px 0; }
+
+/* ---- Diagnostics and footer ----------------------------------------------- */
+.js8-diagnostics-card,
+.rtty-diagnostics-card,
+.jtty-diagnostics-card { margin-top:10px; padding:12px; }
+.js8-diagnostics-card summary,
+.rtty-diagnostics-card summary,
+.jtty-diagnostics-card summary { cursor:pointer; font-size:var(--console-font-emphasis); font-weight:800; }
+.js8-diagnostics-card[open] summary,
+.rtty-diagnostics-card[open] summary,
+.jtty-diagnostics-card[open] summary { margin-bottom:8px; }
+.js8-log,
+.rtty-log,
+.jtty-log { min-height:80px; max-height:260px; margin:0; overflow:auto; font-size:.68rem; }
+.js8-log-line,
+.rtty-log-line,
+.jtty-log-line { display:grid; grid-template-columns:58px 1fr; gap:6px; padding:1px 0; color:var(--text); }
+.js8-log-line span,
+.rtty-log-line span,
+.jtty-log-line span { color:var(--muted); }
+.js8-log-line.is-warn,
+.rtty-log-line.is-warn,
+.jtty-log-line.is-warn { color:#ffe09a; }
+.js8-log-line.is-bad,
+.rtty-log-line.is-bad,
+.jtty-log-line.is-bad { color:#ffc1c8; }
+.js8-page-body .js8-page-footer-status,
+.rtty-page-body .rtty-page-footer-status,
+.jtty-page-body .jtty-page-footer-status { margin-top:10px; text-align:center; font-size:.60rem; }
+[hidden] { display:none!important; }
+
+/* ---- Narrower windows (same steps as the FT8 console) --------------------- */
+@media (max-width:1280px) {
+  .js8-readouts,
+  .rtty-readouts,
+  .jtty-readouts { grid-template-columns:repeat(5,minmax(0,1fr)); }
+}
+@media (max-width:980px) {
+  .js8-activity-layout,
+  .rtty-operating-layout,
+  .jtty-operating-layout { grid-template-columns:1fr; }
+  .js8-band-button-row,
+  .rtty-band-button-row,
+  .jtty-band-button-row { grid-template-columns:repeat(5,1fr); }
+  .js8-qrz-preview,
+  .rtty-log-preview,
+  .jtty-log-preview { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .js8-qrz-preview > div:last-child,
+  .rtty-log-preview > div:last-child,
+  .jtty-log-preview > div:last-child { grid-column:span 2; }
+  .js8-qrz-grid,
+  .rtty-log-form,
+  .jtty-log-form { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .js8-qrz-notes,
+  .rtty-log-notes,
+  .jtty-log-notes { grid-column:span 3; }
+}
+@media (max-width:680px) {
+  .js8-page-header,
+  .rtty-page-header,
+  .jtty-page-header { align-items:flex-start; flex-direction:column; }
+  .js8-header-status,
+  .rtty-header-status,
+  .jtty-header-status { justify-content:flex-start; }
+  .js8-title-block h1,
+  .rtty-title-block h1,
+  .jtty-title-block h1 { display:none; }
+  .js8-slot-strip,
+  .rtty-strip,
+  .jtty-strip { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .js8-readouts,
+  .rtty-readouts,
+  .jtty-readouts,
+  .js8-qrz-preview,
+  .rtty-log-preview,
+  .jtty-log-preview,
+  .js8-qrz-grid,
+  .rtty-log-form,
+  .jtty-log-form { grid-template-columns:1fr 1fr; }
+  .js8-qrz-preview > div:last-child,
+  .rtty-log-preview > div:last-child,
+  .jtty-log-preview > div:last-child,
+  .js8-qrz-notes,
+  .rtty-log-notes,
+  .jtty-log-notes,
+  .js8-qrz-grid button,
+  .rtty-log-form button,
+  .jtty-log-form button { grid-column:1 / -1; }
+  .js8-tx-actions,
+  .rtty-tx-actions,
+  .jtty-tx-actions { grid-template-columns:1fr 1fr; }
+}

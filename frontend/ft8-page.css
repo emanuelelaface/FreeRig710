@@ -467,3 +467,9 @@
 .ft8-wsjtx-readouts label.ft8-control-cell strong{
   margin:0;
 }
+
+/* Console alignment — the plain RX readouts follow the control cells next to
+   them (and the JS8, RTTY and JTTY consoles, see console-common.css): label at
+   the top of the cell, value centred in the space below it. */
+.ft8-wsjtx-readouts div.ft8-readout-box{display:flex;flex-direction:column;justify-content:flex-start;gap:2px}
+.ft8-wsjtx-readouts div.ft8-readout-box>strong{margin:auto 0}

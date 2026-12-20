@@ -1104,7 +1104,7 @@
     if (elements["rtty-baud"]) elements["rtty-baud"].value = String(options.baud);
     if (elements["rtty-squelch"]) elements["rtty-squelch"].value = String(Math.round(options.squelchDb));
     if (elements["rtty-tx-level"]) elements["rtty-tx-level"].value = String(Math.round(options.levelDbfs));
-    if (elements["rtty-tone-label"]) elements["rtty-tone-label"].textContent = `Mark ${Math.round(options.markHz)} Hz - Space ${Math.round(options.spaceHz)} Hz`;
+    if (elements["rtty-tone-label"]) elements["rtty-tone-label"].textContent = `Mark ${Math.round(options.markHz)} Hz · Space ${Math.round(options.spaceHz)} Hz`;
     if (elements["rtty-mark-space"]) elements["rtty-mark-space"].textContent = `${Math.round(options.markHz)}/${Math.round(options.spaceHz)}`;
     if (elements["rtty-baud-readout"]) elements["rtty-baud-readout"].textContent = String(options.baud);
     renderWaterfallAxis(range);
@@ -1228,7 +1228,7 @@
     const axis = elements["rtty-axis-top"];
     const low = Math.round(range.low);
     const high = Math.round(range.high);
-    if (title) title.textContent = `Waterfall ${range.span} Hz - ${low}-${high}`;
+    if (title) title.textContent = `Waterfall · ${low}–${high} Hz`;
     if (elements["rtty-waterfall"]) {
       elements["rtty-waterfall"].setAttribute("aria-label", `RTTY waterfall from ${low} to ${high} Hz`);
     }
@@ -1301,7 +1301,7 @@
       updatePill(elements["rtty-radio-state"], Number.isFinite(freq) ? `${formatKHz(freq)} kHz ${mode}` : mode, "is-ok");
     } catch {
       state.radio = null;
-      updatePill(elements["rtty-radio-state"], "Radio offline", "is-warn");
+      updatePill(elements["rtty-radio-state"], "RADIO OFFLINE", "is-warn");
     }
   }
 
@@ -1360,7 +1360,7 @@
     }
     state.audioStarting = true;
     claimAudioChannel();
-    updatePill(elements["rtty-audio-state"], "Audio connecting", "is-warn");
+    updatePill(elements["rtty-audio-state"], "AUDIO CONNECTING", "is-warn");
     try {
       await waitForAudioRelease();
       await new Promise((resolve, reject) => {
@@ -1380,7 +1380,7 @@
           state.digitalStagedTx = false;
           state.socket = null;
           rejectWaiters("audio websocket closed");
-          updatePill(elements["rtty-audio-state"], "Audio closed", "is-idle");
+          updatePill(elements["rtty-audio-state"], "AUDIO OFF", "is-idle");
         };
         socket.onmessage = (event) => {
           const message = handleAudioMessage(event.data);
@@ -1394,7 +1394,7 @@
       state.audioReady = false;
       state.audioReadyMessage = false;
       state.digitalStagedTx = false;
-      updatePill(elements["rtty-audio-state"], "Audio failed", "is-bad");
+      updatePill(elements["rtty-audio-state"], "AUDIO FAILED", "is-bad");
       log(`Audio start failed: ${error.message}`, "bad");
       throw error;
     } finally {
@@ -1411,7 +1411,7 @@
     state.audioReadyMessage = false;
     state.digitalStagedTx = false;
     rejectWaiters("audio websocket closed");
-    if (updateStatus) updatePill(elements["rtty-audio-state"], "Audio closed", "is-idle");
+    if (updateStatus) updatePill(elements["rtty-audio-state"], "AUDIO OFF", "is-idle");
   }
 
   function handleAudioMessage(data) {
@@ -1433,7 +1433,7 @@
       state.digitalStagedTx = Boolean(message.digital_staged_tx);
       state.audioReady = true;
       state.audioReadyMessage = true;
-      updatePill(elements["rtty-audio-state"], `Audio ${state.rxRate} Hz`, "is-ok");
+      updatePill(elements["rtty-audio-state"], `AUDIO RX ${state.rxRate / 1000}K`, "is-ok");
     } else if (message.type === "digital_tx_state") {
       updatePill(elements["rtty-tx-state"], String(message.state || "TX"), "is-bad");
     } else if (message.type === "digital_waveform_error" || (message.type === "digital_tx_play" && message.ok === false) || message.type === "tx_abort") {
@@ -2123,7 +2123,7 @@
 
   function tick() {
     if (elements["rtty-utc"]) elements["rtty-utc"].textContent = `${formatUtc()} UTC`;
-    updatePill(elements["rtty-clock-state"], "UTC live", "is-ok");
+    updatePill(elements["rtty-clock-state"], "UTC LIVE", "is-ok");
     setTxButtons();
     renderLogPreview();
   }

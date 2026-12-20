@@ -26,8 +26,10 @@ FreeRig710 moves the old Raspberry Pi responsibilities into the ESP32-P4 firmwar
 - `ft8-logbook.js` — local ADIF/IndexedDB worked/QSO database and QRZ sync support.
 - `ft8-decode-rules.js` — FT8 filter/color rule matching.
 - `ft8-geo.js` — compact offline Maidenhead geography index.
+- `console-common.css` — look shared by the JS8, RTTY and JTTY consoles (header, waterfall block, band row, control cells, panels, log), with the sizes and colours of the FT8 console; each of the three pages loads it between `styles.css` and its own `*-page.css`, which keeps only what belongs to that mode.
 - `js8.html`, `js8-page.js`, `js8-page.css` — native browser JS8 operating console.
 - `vendor/js8/` — vendored JS8 WASM codec assets from wfweb/JS8Call-improved.
+- `rtty.html`, `rtty-page.js`, `rtty-page.css` — RTTY operating console.
 - `jtty.html`, `jtty-page.js`, `jtty-page.css` — JTTY operating console.
 - `jtty-codec.js`, `jtty-rx.js`, `jtty-worker.js` — JTTY codec/modulator and streaming receiver, run in a Worker (GPL-3.0-or-later, based on WSJT-X code).
 - `winlink.html` — browser Winlink/ARDOP console adapted from DL2MAN's ARDOP Winlink work.
